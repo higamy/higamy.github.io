@@ -290,17 +290,39 @@
     const fmt = (n) => Number(n).toLocaleString('en-GB');
 
     // ------------------------------------------------------------------ requests (never closer than GAP_MS)
-    let lastRequestEnd = 0;
-    async function gameRequest(url, options) {
-        const wait = lastRequestEnd + GAP_MS - Date.now();
-        if (wait > 0) await sleep(wait);
-        try {
-            const res = await fetch(url, Object.assign({ credentials: 'include' }, options || {}));
-            const text = res.type === 'opaqueredirect' ? '' : await res.text();
+    // One queue for the whole page, shared by every delivery script that is open: requests go out one at a
+    // time, and each one starts at least GAP_MS after the previous one has finished.
+    const limiter = window.__dlvRequestQueue || (window.__dlvRequestQueue = { last: 0, tail: Promise.resolve() });
+    const AFTER_STOP = 'No more requests will be sent. Refresh the page and run the script again.';
+    // ANY failed request ends everything. The reason is kept on the shared queue, so every delivery script open
+    // in this page stops as well, and nothing is sent again until the page is refreshed.
+    function halt(reason) {
+        if (!limiter.halted) limiter.halted = reason || 'A request failed.';
+        const e = new Error('Stopped. ' + limiter.halted + ' ' + AFTER_STOP);
+        e.halt = true;
+        return e;
+    }
+    function gameRequest(url, options) {
+        const run = async () => {
+            if (limiter.halted) throw halt();
+            for (let wait; (wait = limiter.last + GAP_MS - Date.now()) > 0;) await sleep(wait);
+            if (limiter.halted) throw halt();
+            let res, text;
+            try {
+                res = await fetch(url, Object.assign({ credentials: 'include' }, options || {}));
+                text = res.type === 'opaqueredirect' ? '' : await res.text();
+            } catch (e) {
+                throw halt('Network error (' + (e && e.message ? e.message : e) + ').');
+            } finally {
+                limiter.last = Date.now();
+            }
+            if (res.type !== 'opaqueredirect' && !res.ok) throw halt('The game answered HTTP ' + res.status + '.');
+            if (/bot[_-]?protect|bot_check|botprotection|captcha/i.test(text)) throw halt('Bot protection appeared.');
             return { res, text };
-        } finally {
-            lastRequestEnd = Date.now();
-        }
+        };
+        const result = limiter.tail.then(run);
+        limiter.tail = result.catch(() => {});
+        return result;
     }
 
     const baseFor = (villageId) => game_data.link_base_pure.replace(/village=\d+/, 'village=' + villageId);
@@ -325,12 +347,9 @@
         return p.toString();
     }
 
-    function looksLikeBotCheck(html) {
-        return /id="bot_check"|class="bot-protection|data-bot-protect|g-recaptcha|h-captcha/i.test(html);
-    }
-
-    // One POST = one route. The redirect that follows a successful POST is not followed,
-    // so each route costs exactly one request.
+    // One POST = one route. The redirect that follows a successful POST is not followed, so each route costs
+    // exactly one request - and a redirect cannot be looked into, so "sent" is not proof the route exists.
+    // Use "Check result" to confirm. (deliveryPlanner.js confirms each route itself.)
     async function postRoute(r) {
         const url = baseFor(r[0]) + 'am_market&trading_routes&action=new&mode=market';
         const { res, text } = await gameRequest(url, {
@@ -340,11 +359,10 @@
             redirect: 'manual',
         });
         if (res.type === 'opaqueredirect') return { ok: true, note: 'sent' };
-        if (!res.ok) return { ok: false, fatal: true, note: 'HTTP ' + res.status + ' - the game rejected the request' };
-        if (looksLikeBotCheck(text)) return { ok: false, fatal: true, note: 'Bot protection appeared. Solve it in the game, then continue.' };
         const doc = new DOMParser().parseFromString(text, 'text/html');
         const err = doc.querySelector('.error_box');
-        if (err) return { ok: false, note: err.textContent.trim().replace(/\s+/g, ' ') };
+        if (err) throw halt('The game refused ' + r[8] + ' -> ' + r[9] + ': "' + err.textContent.trim().replace(/\s+/g, ' ') + '"');
+        if (!doc.querySelector('form[name="market"]')) throw halt('An unexpected page came back while creating ' + r[8] + ' -> ' + r[9] + ' (logged out?).');
         const listed = parseTradingRoutes(doc).some((x) => x.key === keyOf(r));
         return { ok: true, note: listed ? 'created' : 'sent' };
     }
@@ -373,11 +391,9 @@
     }
 
     async function fetchExistingRoutes() {
-        const { res, text } = await gameRequest(game_data.link_base_pure + 'am_market&group=0');
-        if (!res.ok) throw new Error('HTTP ' + res.status + ' while reading the Market Manager page');
-        if (looksLikeBotCheck(text)) throw new Error('Bot protection appeared. Solve it in the game, then run the script again.');
+        const { text } = await gameRequest(game_data.link_base_pure + 'am_market&group=0');
         const doc = new DOMParser().parseFromString(text, 'text/html');
-        if (!doc.querySelector('form[name="market"]')) throw new Error('Could not open the Market Manager page (Account Manager active? still logged in?)');
+        if (!doc.querySelector('form[name="market"]')) throw halt('The Market Manager page did not come back (logged out, or Account Manager not active).');
         return parseTradingRoutes(doc);
     }
 
@@ -422,8 +438,8 @@
         } else {
             $('dlv_next').textContent = total ? 'All routes in the plan have been sent. Use "Check result" to confirm.' : '';
         }
-        btn.disabled = busy || stopped || !queue.length;
-        checkBtn.disabled = busy;
+        btn.disabled = busy || stopped || !queue.length || !!limiter.halted;
+        checkBtn.disabled = busy || !!limiter.halted;
     }
 
     async function createNext() {
@@ -431,7 +447,7 @@
         busy = true; render();
         const r = queue[0];
         let out;
-        try { out = await postRoute(r); } catch (e) { out = { ok: false, fatal: true, note: 'Network error: ' + e.message }; }
+        try { out = await postRoute(r); } catch (e) { out = { ok: false, fatal: true, note: e.halt ? e.message : halt('Unexpected error (' + e.message + ').').message }; }
         if (out.ok) {
             created++; queue.shift();
             log(r[8] + ' -> ' + r[9] + ': ' + out.note);
@@ -453,12 +469,14 @@
         if (busy) return;
         busy = true; render();
         try {
-            const have = new Set((await fetchExistingRoutes()).map((x) => x.key));
+            const existing = await fetchExistingRoutes();
+            const have = new Set(existing.map((x) => x.key));
             const missing = ROUTES.filter((r) => !have.has(keyOf(r)));
             log('Check: ' + have.size + ' routes exist in total, ' + (ROUTES.length - missing.length) + ' of ' + ROUTES.length + ' plan routes are there' + (missing.length ? ', ' + missing.length + ' missing' : ''), missing.length > 0);
             if (missing.length) {
-                queue = missing; failed = []; stopped = false; total = created + missing.length;
-                log('The missing routes are queued again.');
+                queue = missing; failed = []; total = created + missing.length;
+                stopped = existing.length + missing.length > MAX_ROUTES;
+                log(stopped ? 'Creating the missing routes would go over the limit of ' + MAX_ROUTES + '. Delete the routes that are not in the plan first.' : 'The missing routes are queued again.', stopped);
             }
         } catch (e) { log(e.message, true); }
         busy = false; render();
@@ -467,8 +485,9 @@
 
     btn.addEventListener('click', createNext);
     checkBtn.addEventListener('click', checkResult);
+    // Enter creates a route only while the "Create next route" button itself has the focus.
     const onKey = (e) => {
-        if (e.key !== 'Enter') return;
+        if (e.key !== 'Enter' || e.target !== btn) return;
         e.preventDefault();
         if (!btn.disabled) btn.click();
     };

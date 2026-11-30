@@ -34,17 +34,39 @@
     const [startId, sx, sy, tx, ty, wood, clay, iron, startName, targetName] = ROUTE;
     const routeKey = sx + '|' + sy + '>' + tx + '|' + ty;
 
-    let lastRequestEnd = 0;
-    async function gameRequest(url, options) {
-        const wait = lastRequestEnd + GAP_MS - Date.now();
-        if (wait > 0) await sleep(wait);
-        try {
-            const res = await fetch(url, Object.assign({ credentials: 'include' }, options || {}));
-            const text = res.type === 'opaqueredirect' ? '' : await res.text();
+    // One queue for the whole page, shared by every delivery script that is open: requests go out one at a
+    // time, and each one starts at least GAP_MS after the previous one has finished.
+    const limiter = window.__dlvRequestQueue || (window.__dlvRequestQueue = { last: 0, tail: Promise.resolve() });
+    const AFTER_STOP = 'No more requests will be sent. Refresh the page and run the script again.';
+    // ANY failed request ends everything. The reason is kept on the shared queue, so every delivery script open
+    // in this page stops as well, and nothing is sent again until the page is refreshed.
+    function halt(reason) {
+        if (!limiter.halted) limiter.halted = reason || 'A request failed.';
+        const e = new Error('Stopped. ' + limiter.halted + ' ' + AFTER_STOP);
+        e.halt = true;
+        return e;
+    }
+    function gameRequest(url, options) {
+        const run = async () => {
+            if (limiter.halted) throw halt();
+            for (let wait; (wait = limiter.last + GAP_MS - Date.now()) > 0;) await sleep(wait);
+            if (limiter.halted) throw halt();
+            let res, text;
+            try {
+                res = await fetch(url, Object.assign({ credentials: 'include' }, options || {}));
+                text = res.type === 'opaqueredirect' ? '' : await res.text();
+            } catch (e) {
+                throw halt('Network error (' + (e && e.message ? e.message : e) + ').');
+            } finally {
+                limiter.last = Date.now();
+            }
+            if (res.type !== 'opaqueredirect' && !res.ok) throw halt('The game answered HTTP ' + res.status + '.');
+            if (/bot[_-]?protect|bot_check|botprotection|captcha/i.test(text)) throw halt('Bot protection appeared.');
             return { res, text };
-        } finally {
-            lastRequestEnd = Date.now();
-        }
+        };
+        const result = limiter.tail.then(run);
+        limiter.tail = result.catch(() => {});
+        return result;
     }
 
     function routeBody() {
@@ -116,15 +138,14 @@
                 redirect: 'manual',
             });
             console.log('[delivery test] POST', url, 'response type:', res.type, 'status:', res.status);
-            if (res.type !== 'opaqueredirect' && !res.ok) { say('The game rejected the request: HTTP ' + res.status, '#b00000'); return; }
             if (text) {
                 const err = new DOMParser().parseFromString(text, 'text/html').querySelector('.error_box');
-                if (err) { say('The game answered: ' + err.textContent.trim().replace(/\s+/g, ' '), '#b00000'); return; }
+                if (err) throw halt('The game refused the route: "' + err.textContent.trim().replace(/\s+/g, ' ') + '"');
             }
             say('Request sent (' + (res.type === 'opaqueredirect' ? 'redirect' : 'HTTP ' + res.status) + '). Checking the route list...');
             const page = await gameRequest(game_data.link_base_pure + 'am_market&group=0');
             const doc = new DOMParser().parseFromString(page.text, 'text/html');
-            if (!page.res.ok || !doc.querySelector('form[name="market"]')) { say('Could not read the Market Manager page to check (HTTP ' + page.res.status + ').', '#b00000'); return; }
+            if (!doc.querySelector('form[name="market"]')) throw halt('The Market Manager page did not come back for the check (logged out, or Account Manager not active).');
             const found = findRoute(doc);
             if (found) {
                 say('SUCCESS: the route exists (id ' + found.routeId + ').', '#2e6b00');
@@ -136,12 +157,12 @@
                 if (window.UI && UI.ErrorMessage) UI.ErrorMessage('Test route was not created', 5000);
             }
         } catch (e) {
-            say('Error: ' + e.message, '#b00000');
+            say(e.halt ? e.message : 'Error: ' + e.message, '#b00000');
         }
     }
 
     btn.addEventListener('click', run, { once: true });
-    const onKey = (e) => { if (e.key === 'Enter' && !btn.disabled) { e.preventDefault(); btn.click(); } };
+    const onKey = (e) => { if (e.key === 'Enter' && e.target === btn && !btn.disabled) { e.preventDefault(); btn.click(); } };   // only while the button itself has the focus
     window.addEventListener('keydown', onKey);
     q('dlv_t_close').addEventListener('click', (e) => { e.preventDefault(); window.removeEventListener('keydown', onKey); panel.remove(); });
     btn.focus();

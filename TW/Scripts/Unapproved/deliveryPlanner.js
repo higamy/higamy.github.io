@@ -34,7 +34,9 @@
     const ROUTE_TIME = '0.001';     // "time" field of a recurring route; 0.001 fires about every 2 minutes
     const RECURRING = true;
     const ARRIVAL_TIME = true;      // same as routes created by hand
-    const CHUNKS_PER_VILLAGE = 3;   // each delivery uses a third of the village's merchants
+    const CHUNKS_PER_VILLAGE = 3;   // each delivery uses a third of the village's merchants (78 of 235 = 26,000 of each)
+    const COIN_RATIO = [11760, 12600, 10500];   // wood, clay, iron for one coin; used by the "coin ratio" option
+    const VERIFY_EVERY = 1;         // read the route list to confirm after this many created routes (1 = after every route)
     const GAP_MS = Math.max(MIN_GAP_MS, REQUEST_GAP_MS);
     const STORE_KEY = 'dlvp_' + (game_data.world || 'world');
 
@@ -43,19 +45,49 @@
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
     // ------------------------------------------------------------------ requests (never closer than GAP_MS)
-    let lastRequestEnd = 0;
-    async function gameRequest(url, options) {
-        const wait = lastRequestEnd + GAP_MS - Date.now();
-        if (wait > 0) await sleep(wait);
-        try {
-            const res = await fetch(url, Object.assign({ credentials: 'include' }, options || {}));
-            const text = res.type === 'opaqueredirect' ? '' : await res.text();
-            return { res, text };
-        } finally {
-            lastRequestEnd = Date.now();
-        }
+    // One queue for the whole page, shared by every delivery script that is open: requests go out one at a
+    // time, and each one starts at least GAP_MS after the previous one has finished.
+    const limiter = window.__dlvRequestQueue || (window.__dlvRequestQueue = { last: 0, tail: Promise.resolve() });
+    const AFTER_STOP = 'No more requests will be sent. Refresh the page and run the script again.';
+    // None of these words appear in a normal overview or Market Manager page, so any of them means a bot check.
+    const looksLikeBotCheck = (html) => /bot[_-]?protect|bot_check|botprotection|captcha/i.test(html);
+    let onHalt = () => {};          // replaced once the interface exists
+    let cancelled = false;          // true while the planner is closed: nothing is sent for it
+
+    // ANY failed request ends everything. The reason is kept on the shared queue, so every delivery script open
+    // in this page stops as well, and nothing is sent again until the page is refreshed.
+    function halt(reason) {
+        if (!limiter.halted) limiter.halted = reason || 'A request failed.';
+        onHalt();
+        const e = new Error(limiter.halted);
+        e.halt = true;
+        return e;
     }
-    const looksLikeBotCheck = (html) => /id="bot_check"|class="bot-protection|data-bot-protect|g-recaptcha|h-captcha/i.test(html);
+    // `doing` finishes the sentence "... while <doing>" that the user sees if the request fails.
+    // `isPage` is false for the world settings (XML, not a game page), which are not searched for a bot check.
+    function gameRequest(url, options, doing, isPage) {
+        const run = async () => {
+            if (limiter.halted) throw halt();
+            for (let wait; (wait = limiter.last + GAP_MS - Date.now()) > 0;) await sleep(wait);
+            if (limiter.halted) throw halt();
+            if (cancelled) { const c = new Error('Cancelled: the planner was closed.'); c.cancel = true; throw c; }
+            let res, text;
+            try {
+                res = await fetch(url, Object.assign({ credentials: 'include' }, options || {}));
+                text = res.type === 'opaqueredirect' ? '' : await res.text();
+            } catch (e) {
+                throw halt('Network error while ' + doing + ' (' + (e && e.message ? e.message : e) + ').');
+            } finally {
+                limiter.last = Date.now();
+            }
+            if (res.type !== 'opaqueredirect' && !res.ok) throw halt('The game answered HTTP ' + res.status + ' while ' + doing + '.');
+            if (isPage !== false && looksLikeBotCheck(text)) throw halt('Bot protection appeared while ' + doing + '.');
+            return { res, text };
+        };
+        const result = limiter.tail.then(run);
+        limiter.tail = result.catch(() => {});
+        return result;
+    }
     const toDoc = (html) => new DOMParser().parseFromString(html, 'text/html');
     const toInt = (t) => parseInt(String(t).replace(/\D/g, ''), 10) || 0;
 
@@ -97,39 +129,55 @@
         return { villages, expected: cm ? +cm[1] : null };
     }
 
-    // All villages of a group (0 = all). Asks for every page at once, and falls back to page by page.
-    async function fetchOverview(groupId) {
+    // The production overview as a document. Anything else that comes back (login page, another screen) is a failure,
+    // except a page that still has the group menu but no table: that is a group with no villages in it.
+    function productionDoc(text, doing, mayBeEmpty) {
+        const doc = toDoc(text);
+        if (doc.querySelector('#production_table')) return doc;
+        if (mayBeEmpty && doc.querySelector('.group-menu-item')) return doc;
+        throw halt('The production overview did not come back while ' + doing + ' (logged out, no premium, or not the desktop layout).');
+    }
+    // All villages of a group (0 = all). Asks for every page at once; if the game pages the list anyway, the
+    // remaining pages are read one by one. Every page is checked, and a short list is a failure, never a result.
+    async function fetchOverview(groupId, label) {
+        const doing = 'reading ' + label;
         const base = game_data.link_base_pure + 'overview_villages&mode=prod&group=' + groupId;
-        const first = await gameRequest(base + '&page=-1');
-        if (!first.res.ok) throw new Error('HTTP ' + first.res.status + ' while reading the production overview');
-        if (looksLikeBotCheck(first.text)) throw new Error('Bot protection appeared. Solve it in the game, then try again.');
-        const doc = toDoc(first.text);
-        if (!doc.querySelector('#production_table')) throw new Error('Could not read the production overview (needs premium and the desktop layout).');
+        groupsLeft.push(String(groupId));
+        const doc = productionDoc((await gameRequest(base + '&page=-1', null, doing)).text, doing, String(groupId) !== '0');
         const got = parseProduction(doc);
         const byId = new Map(got.villages.map((v) => [v.id, v]));
         if (got.expected != null && byId.size < got.expected) {
             const pages = Math.max(doc.querySelectorAll('.paged-nav-item').length, 1);
             for (let p = 0; p < pages + 1 && byId.size < got.expected; p++) {
-                const next = await gameRequest(base + '&page=' + p);
-                for (const v of parseProduction(toDoc(next.text)).villages) byId.set(v.id, v);
+                const page = productionDoc((await gameRequest(base + '&page=' + p, null, doing + ' (page ' + (p + 1) + ')')).text, doing + ' (page ' + (p + 1) + ')');
+                for (const v of parseProduction(page).villages) byId.set(v.id, v);
             }
+            if (byId.size < got.expected) throw halt('Only ' + byId.size + ' of ' + got.expected + ' villages came back while ' + doing + '.');
         }
         return { villages: [...byId.values()], groups: parseGroups(doc) };
+    }
+
+    // Reading a page with a group filter changes the group selected in the game. This puts yours back, as the
+    // last request of a step, and only if a request since the last time may have left another group selected.
+    const myGroup = game_data.group_id == null ? null : String(game_data.group_id);
+    let groupsLeft = [];
+    async function restoreGroup() {
+        if (myGroup == null || groupsLeft.every((g) => g === myGroup)) { groupsLeft = []; return; }
+        const doing = 'switching back to your selected group';
+        productionDoc((await gameRequest(game_data.link_base_pure + 'overview_villages&mode=prod&group=' + myGroup, null, doing)).text, doing, true);
+        groupsLeft = [];
     }
 
     async function fetchMinutesPerField() {
         const cached = parseFloat(localStorage.getItem(STORE_KEY + '_mpf'));
         if (cached > 0) return cached;
-        try {
-            const { res, text } = await gameRequest('/interface.php?func=get_config');
-            const m = res.ok && text.match(/<speed>\s*([\d.]+)\s*<\/speed>/);
-            if (m && +m[1] > 0) {
-                const mpf = Math.round((6 / +m[1]) * 1000) / 1000;   // merchants: 6 minutes per field at world speed 1
-                localStorage.setItem(STORE_KEY + '_mpf', mpf);
-                return mpf;
-            }
-        } catch (e) { /* fall through: the user types it in */ }
-        return null;
+        const { text } = await gameRequest('/interface.php?func=get_config', null, 'reading the world settings', false);
+        if (!/<config[\s>]/.test(text)) throw halt('The world settings did not come back as expected (another page was returned).');
+        const m = text.match(/<speed>\s*([\d.]+)\s*<\/speed>/);
+        if (!m || !(+m[1] > 0)) return null;                     // answered, but without a speed: the user types it in
+        const mpf = Math.round((6 / +m[1]) * 1000) / 1000;       // merchants: 6 minutes per field at world speed 1
+        localStorage.setItem(STORE_KEY + '_mpf', mpf);
+        return mpf;
     }
 
     const routeKey = (r) => r.sx + '|' + r.sy + '>' + r.tx + '|' + r.ty;
@@ -147,12 +195,11 @@
             return { key: coordOf(c[1]) + '>' + coordOf(c[2]), wood: res(c[3], 'wood'), clay: res(c[3], 'stone'), iron: res(c[3], 'iron') };
         });
     }
-    async function fetchExistingRoutes() {
-        const { res, text } = await gameRequest(game_data.link_base_pure + 'am_market&group=0');
-        if (!res.ok) throw new Error('HTTP ' + res.status + ' while reading the Market Manager page');
-        if (looksLikeBotCheck(text)) throw new Error('Bot protection appeared. Solve it in the game, then try again.');
+    async function fetchExistingRoutes(doing) {
+        groupsLeft.push('0');
+        const { text } = await gameRequest(game_data.link_base_pure + 'am_market&group=0', null, doing);
         const doc = toDoc(text);
-        if (!doc.querySelector('form[name="market"]')) throw new Error('Could not open the Market Manager page (Account Manager active? still logged in?)');
+        if (!doc.querySelector('form[name="market"]')) throw halt('The Market Manager page did not come back while ' + doing + ' (logged out, or Account Manager not active).');
         return parseTradingRoutes(doc);
     }
 
@@ -174,22 +221,25 @@
         p.append('h', game_data.csrf);
         return p.toString();
     }
+    const routeName = (r) => r.startName + ' -> ' + r.targetName;
     // One POST = one route, sent from the sending village (the same request the game's own form makes).
+    // Returns true when the answer itself shows the new route. Returns false when the game answered with a
+    // redirect, which cannot be looked into: the route then still has to be confirmed in the route list.
     async function postRoute(r) {
+        const doing = 'creating the route ' + routeName(r);
         const url = game_data.link_base_pure.replace(/village=\d+/, 'village=' + r.startId) + 'am_market&trading_routes&action=new&mode=market';
         const { res, text } = await gameRequest(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: routeBody(r),
             redirect: 'manual',
-        });
-        if (res.type === 'opaqueredirect') return { ok: true, note: 'sent' };
-        if (!res.ok) return { ok: false, fatal: true, note: 'HTTP ' + res.status + ' - the game rejected the request' };
-        if (looksLikeBotCheck(text)) return { ok: false, fatal: true, note: 'Bot protection appeared. Solve it in the game, then continue.' };
+        }, doing);
+        if (res.type === 'opaqueredirect') return false;
         const doc = toDoc(text);
         const err = doc.querySelector('.error_box');
-        if (err) return { ok: false, note: err.textContent.trim().replace(/\s+/g, ' ') };
-        return { ok: true, note: parseTradingRoutes(doc).some((x) => x.key === routeKey(r)) ? 'created' : 'sent' };
+        if (err) throw halt('The game refused the route ' + routeName(r) + ': "' + err.textContent.trim().replace(/\s+/g, ' ') + '"');
+        if (!doc.querySelector('form[name="market"]')) throw halt('An unexpected page came back while ' + doing + ' (logged out?).');
+        return parseTradingRoutes(doc).some((x) => x.key === routeKey(r));
     }
 
     // >>> PLANNER CORE (pure functions, no page access)
@@ -219,7 +269,8 @@
      * Returns {routes, manual, unroutable, stats}. Each route: {from, to (sender or mint), toMint, role, k, wood, clay, iron, hop}.
      */
     function planNetwork(senders, mints, opt) {
-        const o = Object.assign({ packsPct: 300, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, tickLossMin: 2, detour: 1.4, pullEveryMin: 30, awakeFrac: 16 / 24 }, opt || {});
+        // chunks: a delivery uses 1/chunks of the village's merchants. ratio: how a delivery is split into wood, clay, iron.
+        const o = Object.assign({ packsPct: 300, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, ratio: [1, 1, 1], tickLossMin: 2, detour: 1.4, pullEveryMin: 30, awakeFrac: 16 / 24 }, opt || {});
         const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
         const tmin = (a, b) => Math.max(1, Math.round(D(a, b) * o.mpf));         // one-way minutes
         const cyc = (a, b) => (2 * tmin(a, b) + o.tickLossMin) / 60;              // hours per round trip
@@ -333,8 +384,10 @@
             if (best.manualSet.has(v.idx)) continue;
             const c = best.res.target.get(v.idx);
             const to = c ? V[c.j] : mints[v.mint];
-            const k = Math.floor(v.mer / o.chunks), a = Math.floor((k * 1000) / 3);
-            routes.push({ from: v, to, toMint: !c, role: best.stops.has(v.idx) ? 'stop' : c ? 'feeder' : 'direct', k, wood: a, clay: a, iron: k * 1000 - 2 * a, hop: D(v, to) });
+            // The delivery fills k merchants exactly: wood and clay by the ratio (rounded down), iron takes the rest.
+            const k = Math.floor(v.mer / o.chunks), load = k * 1000, parts = o.ratio[0] + o.ratio[1] + o.ratio[2];
+            const wood = Math.floor((load * o.ratio[0]) / parts), clay = Math.floor((load * o.ratio[1]) / parts);
+            routes.push({ from: v, to, toMint: !c, role: best.stops.has(v.idx) ? 'stop' : c ? 'feeder' : 'direct', k, wood, clay, iron: load - wood - clay, hop: D(v, to) });
         }
         const rank = { stop: 0, direct: 1, feeder: 2 };                             // forwarding routes first, feeds last
         routes.sort((p, q) => rank[p.role] - rank[q.role] || p.from.mint - q.from.mint || p.from.dm - q.from.dm);
@@ -382,10 +435,17 @@
 #dlvp .dlvp-log { margin-top: 8px; max-height: 130px; overflow: auto; font: 11px Consolas, monospace; background: #fff8e6; border: 1px solid #c1a264; padding: 4px; }
 #dlvp .dlvp-wrap { max-height: 320px; overflow: auto; border: 1px solid #c1a264; display: inline-block; max-width: 100%; }
 #dlvp tr.dlvp-done td { background: #dcefc4; }
+#dlvp tr.dlvp-sent td { background: #eef3c9; }
 #dlvp tr.dlvp-exists td { background: #e7e7e7; }
 #dlvp tr.dlvp-failed td { background: #f6c9c0; }
 #dlvp tr.dlvp-next td { background: #ffe9a3; }
 #dlvp .dlvp-hint { font-size: 11px; color: #6b5a3a; margin-top: 4px; }
+#dlvp .dlvp-lists { display: flex; flex-wrap: wrap; gap: 12px; }
+#dlvp .dlvp-list { flex: 1; min-width: 260px; }
+#dlvp .dlvp-list-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+#dlvp .dlvp-list textarea { width: 100%; box-sizing: border-box; font: 12px Consolas, monospace; background: #fff8e6; color: #3e2b0d; border: 1px solid #c1a264; border-radius: 4px; padding: 6px; resize: vertical; }
+#dlvp .dlvp-halt { background: #b00000; color: #fff; font-weight: bold; padding: 10px 12px; border-radius: 4px; margin-bottom: 12px; line-height: 1.5; position: sticky; top: 0; z-index: 3; }
+#dlvp input[type=button]:disabled { opacity: .45; cursor: default; }
 `;
     const COLORS = { direct: '#2a78d6', feeder: '#eb6834', stop: '#1baf7a', manual: '#7b6a5c', mint: '#f0c800', bg: '#fff8ee', grid: '#e6dcc3', text: '#3e2b0d', axis: '#8d6e63', hi: '#804000' };
     const ROLE_LABEL = { mint: 'Mint', stop: 'Stop (receives and forwards)', feeder: 'Sends to a stop', direct: 'Sends direct to the mint', manual: 'No route (pull by hand)' };
@@ -398,10 +458,13 @@
     root.innerHTML =
         '<div class="dlvp-head"><span>Delivery planner</span><a href="#" id="dlvp_close" title="Close">&times;</a></div>' +
         '<div class="dlvp-body">' +
+        '<div class="dlvp-halt" id="dlvp_halt" style="display:none"></div>' +
         '<h3>1. Mint villages and the groups that send to them</h3>' +
         '<table class="dlvp-t"><thead><tr><th>Mint village</th><th>Group that sends to it</th><th></th></tr></thead><tbody id="dlvp_rows"></tbody></table>' +
         '<div style="margin-top:6px"><input type="button" class="btn" id="dlvp_add" value="+ Add mint" disabled></div>' +
         '<div class="dlvp-opts">' +
+        '<span>Each delivery: <label><input type="radio" name="dlvp_split" value="equal" checked> equal amounts</label> ' +
+        '<label><input type="radio" name="dlvp_split" value="coin"> coin ratio (' + COIN_RATIO.map(fmt).join(' / ') + ' wood / clay / iron)</label></span>' +
         '<label>Resource packs per 24h (%) <input type="number" id="dlvp_packs" value="300" min="1"></label>' +
         '<label>Max routes <input type="number" id="dlvp_max" value="250" min="1"></label>' +
         '<label>Merchant minutes per field <input type="number" id="dlvp_mpf" step="0.01" min="0.01"></label>' +
@@ -415,8 +478,16 @@
         '<div class="dlvp-side"><div class="dlvp-legend" id="dlvp_legend"></div><div class="dlvp-detail" id="dlvp_detail">Hover or click a village for details.</div>' +
         '<h3>3. Create the routes</h3><div id="dlvp_cstatus"></div><div class="dlvp-bar"><div id="dlvp_bar"></div></div><div id="dlvp_next" style="min-height:34px;margin-bottom:6px"></div>' +
         '<input type="button" class="btn" id="dlvp_go" value="Create next route" disabled> <input type="button" class="btn" id="dlvp_check" value="Check result" disabled>' +
-        '<div class="dlvp-hint">One route per click. Hold Enter to keep going. At least ' + GAP_MS + ' ms between requests.</div>' +
+        '<div style="margin-top:6px"><label>Confirm in the route list after every <input type="number" id="dlvp_verify" value="' + VERIFY_EVERY + '" min="1" max="50" style="width:48px"> route(s)</label></div>' +
+        '<div class="dlvp-hint">One route per click; hold Enter on the button to keep going. At least ' + GAP_MS + ' ms between requests. ' +
+        'The answer to a create request does not show whether the route was accepted, so the script reads the route list to confirm: after the first route always, then as often as set above, and after the last one. ' +
+        'If any request fails, everything stops until you refresh the page. While routes are being created your selected group in the game shows as "all"; it is put back after the last route or a check.</div>' +
         '<div class="dlvp-log" id="dlvp_log"></div></div></div>' +
+        '<h3>Village coordinates</h3><div class="dlvp-lists">' +
+        [['send', 'Send resources out'], ['recv', 'Receive resources'], ['none', 'No automatic route']].map(([key, title]) =>
+            '<div class="dlvp-list"><div class="dlvp-list-h"><b id="dlvp_l_' + key + '_h">' + title + '</b><input type="button" class="btn dlvp-copy" data-for="dlvp_l_' + key + '" value="Copy"></div>' +
+            '<textarea id="dlvp_l_' + key + '" readonly rows="6" spellcheck="false"></textarea></div>').join('') +
+        '</div><div class="dlvp-hint">Coordinates separated by a space. A stop both sends and receives, so it is in the first two lists. Mint villages are only in the second.</div>' +
         '<h3>Deliveries</h3><div class="dlvp-wrap"><table class="dlvp-t" id="dlvp_table"></table></div>' +
         '<h3 id="dlvp_manual_h">Villages with no route</h3><div class="dlvp-wrap"><table class="dlvp-t" id="dlvp_manual"></table></div>' +
         '</div></div>';
@@ -428,8 +499,28 @@
     // ------------------------------------------------------------------ state
     let allVillages = [], groups = [];
     let plan = null, nodes = [], nodeById = new Map(), feedersOf = new Map();
-    let queue = [], created = 0, failed = 0, skipped = 0, total = 0, busy = false, stopped = false;
+    let queue = [], unconfirmed = [], created = 0, skipped = 0;
+    let busy = false, ready = false, overLimit = false, confirmedOnce = false, haltShown = false;
+    const groupCache = new Map();   // group id -> ids of its villages; read once, kept until the page is refreshed
     let zoom = 1, panX = 0, panY = 0, hoverId = null, pinnedId = null;
+
+    // Every button that can send a request is switched here and nowhere else.
+    function lock() {
+        const off = !!limiter.halted;
+        $('dlvp_add').disabled = off || !ready;
+        $('dlvp_calc').disabled = off || !ready || busy;
+        $('dlvp_go').disabled = off || busy || overLimit || !plan || !queue.length;
+        $('dlvp_check').disabled = off || busy || !plan;
+    }
+    // Shown once any request has failed, in this script or another delivery script on the page. It never clears.
+    onHalt = () => {
+        const box = $('dlvp_halt');
+        box.textContent = 'Stopped. ' + limiter.halted + ' ' + AFTER_STOP;
+        box.style.display = '';
+        lock();
+        if (!haltShown && window.UI && UI.ErrorMessage) UI.ErrorMessage('Delivery planner stopped: ' + limiter.halted, 8000);
+        haltShown = true;
+    };
 
     // ------------------------------------------------------------------ step 1: mint / group rows
     const saved = (() => { try { return JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); } catch (e) { return {}; } })();
@@ -463,23 +554,28 @@
 
     // ------------------------------------------------------------------ step 2: calculate
     async function calculate() {
+        if (limiter.halted) return onHalt();
         if (busy) return;
         const rows = readRows();
         const packs = parseFloat($('dlvp_packs').value), maxRoutes = parseInt($('dlvp_max').value, 10), mpf = parseFloat($('dlvp_mpf').value);
+        const split = root.querySelector('input[name="dlvp_split"]:checked').value;      // 'equal' or 'coin'
         if (!rows.length || rows.some((r) => !r.mint || !r.group)) return msg('Choose a mint village and a group in every row.', true);
         if (new Set(rows.map((r) => r.mint)).size < rows.length) return msg('Each mint village can only be listed once.', true);
         if (!(packs > 0) || !(maxRoutes > 0) || !(mpf > 0)) return msg('Packs, max routes and minutes per field must all be above zero.', true);
-        busy = true; $('dlvp_calc').disabled = true; renderCreate();
+        busy = true; lock();
         try {
-            localStorage.setItem(STORE_KEY, JSON.stringify({ rows, packs, maxRoutes, assume: $('dlvp_assume').checked }));
-            const members = new Map();
+            localStorage.setItem(STORE_KEY, JSON.stringify({ rows, packs, maxRoutes, split, assume: $('dlvp_assume').checked }));
+            // All requests of this step first: the groups not read yet, the existing routes, then your group back.
             for (const g of new Set(rows.map((r) => r.group))) {
-                msg('Reading group ' + (groups.find((x) => x.id === g) || { name: g }).name + '…');
-                members.set(g, new Set((await fetchOverview(g)).villages.map((v) => v.id)));
+                if (groupCache.has(g)) continue;
+                const name = (groups.find((x) => x.id === g) || { name: g }).name;
+                msg('Reading group ' + name + '…');
+                groupCache.set(g, new Set((await fetchOverview(g, 'the group ' + name)).villages.map((v) => v.id)));
             }
-            if (game_data.group_id != null && String(game_data.group_id) !== String(rows[rows.length - 1].group)) {
-                await gameRequest(game_data.link_base_pure + 'overview_villages&mode=prod&group=' + game_data.group_id);   // put your selected group back
-            }
+            msg('Reading the routes that already exist…');
+            const existing = await fetchExistingRoutes('reading the routes that already exist');
+            await restoreGroup();
+            const members = groupCache;
             const vById = new Map(allVillages.map((v) => [v.id, v]));
             const mints = rows.map((r) => vById.get(+r.mint));
             const mintIds = new Set(mints.map((m) => m.id));
@@ -498,24 +594,30 @@
                 senders.push({ id: v.id, name: v.name, x: v.x, y: v.y, mint: bestMint, mer: st.mer, cap: st.cap, merNow: v.merchants });
             }
             if (!senders.length) throw new Error('The chosen groups contain no villages apart from the mints.');
-            plan = planNetwork(senders, mints, { packsPct: packs, mpf, maxRoutes, chunks: CHUNKS_PER_VILLAGE });
-            plan.mints = mints;
-            plan.sendRoutes = plan.routes.map((r, n) => ({ n, startId: r.from.id, sx: r.from.x, sy: r.from.y, tx: r.to.x, ty: r.to.y, wood: r.wood, clay: r.clay, iron: r.iron, startName: r.from.name, targetName: r.to.name, status: '' }));
-            msg('Reading the routes that already exist…');
-            await startCreation();
+            // The network is the same for both options; only the split of each delivery into wood, clay and iron differs.
+            const next = planNetwork(senders, mints, { packsPct: packs, mpf, maxRoutes, chunks: CHUNKS_PER_VILLAGE, ratio: split === 'coin' ? COIN_RATIO : [1, 1, 1] });
+            next.mints = mints;
+            next.maxRoutes = maxRoutes;
+            next.sendRoutes = next.routes.map((r, n) => ({ n, startId: r.from.id, sx: r.from.x, sy: r.from.y, tx: r.to.x, ty: r.to.y, wood: r.wood, clay: r.clay, iron: r.iron, startName: r.from.name, targetName: r.to.name, status: '' }));
+            plan = next;                 // the old plan is only replaced once everything has been read
+            startCreation(existing);
             renderPlan();
             msg(plan.stats.routes + ' routes planned for ' + plan.stats.villages + ' villages.');
         } catch (e) {
-            msg(e.message, true);
+            if (e.halt) msg('');
+            else msg(e.cancel ? 'Stopped because the planner was closed. Your selected group in the game may have been left changed.' : e.message, true);
         }
-        busy = false; $('dlvp_calc').disabled = false; renderCreate();
+        busy = false; renderCreate();
         if (!$('dlvp_go').disabled) $('dlvp_go').focus();
     }
 
     // ------------------------------------------------------------------ step 3: creating routes
-    async function startCreation() {
-        queue = []; created = 0; failed = 0; skipped = 0; stopped = false; $('dlvp_log').textContent = '';
-        const existing = await fetchExistingRoutes();
+    function applyLimit(existingCount, others) {
+        overLimit = existingCount + queue.length > plan.maxRoutes;
+        if (overLimit) log('Creating ' + queue.length + ' more would make ' + (existingCount + queue.length) + ' routes, over the limit of ' + plan.maxRoutes + '. Delete the ' + others + ' routes that are not in the plan, then calculate again.', true);
+    }
+    function startCreation(existing) {
+        queue = []; unconfirmed = []; created = 0; skipped = 0; $('dlvp_log').textContent = '';
         const byKey = new Map(existing.map((x) => [x.key, x]));
         const planKeys = new Set(plan.sendRoutes.map(routeKey));
         let different = 0;
@@ -526,63 +628,93 @@
             if (have.wood !== r.wood || have.clay !== r.clay || have.iron !== r.iron) { different++; r.status = 'exists (other amounts)'; }
         }
         const others = existing.filter((x) => !planKeys.has(x.key)).length;
-        const maxRoutes = parseInt($('dlvp_max').value, 10);
-        total = queue.length;
         log(existing.length + ' routes exist now: ' + skipped + ' from this plan' + (different ? ' (' + different + ' with other amounts, left as they are)' : '') + ', ' + others + ' not in the plan. ' + queue.length + ' to create.');
         if (others > 0) log(others + ' existing routes are not part of this plan and will keep running. Delete them first if they belong to an old layout.', true);
-        if (existing.length + queue.length > maxRoutes) {
-            stopped = true;
-            log('Creating ' + queue.length + ' more would make ' + (existing.length + queue.length) + ' routes, over the limit of ' + maxRoutes + '. Delete the ' + others + ' routes that are not in the plan, then calculate again.', true);
-        }
+        applyLimit(existing.length, others);
     }
     function renderCreate() {
-        const go = $('dlvp_go');
-        $('dlvp_cstatus').textContent = plan ? created + ' created, ' + failed + ' failed, ' + queue.length + ' to go' + (skipped ? ' (' + skipped + ' already existed)' : '') : '';
-        $('dlvp_bar').style.width = (total ? Math.round((100 * (created + failed)) / total) : plan ? 100 : 0) + '%';
-        if (plan && queue.length) {
+        const sent = unconfirmed.length, done = created + sent;
+        $('dlvp_cstatus').textContent = plan ? created + ' created' + (sent ? ', ' + sent + ' sent and not yet confirmed' : '') + ', ' + queue.length + ' to go' + (skipped ? ' (' + skipped + ' already existed)' : '') : '';
+        $('dlvp_bar').style.width = (plan ? (done + queue.length ? Math.round((100 * done) / (done + queue.length)) : 100) : 0) + '%';
+        const waiting = plan && queue.length && !overLimit && !limiter.halted;
+        if (waiting) {
             const r = queue[0];
             $('dlvp_next').innerHTML = 'Next: <b>' + esc(r.startName) + ' (' + r.sx + '|' + r.sy + ')</b> &rarr; <b>' + esc(r.targetName) + ' (' + r.tx + '|' + r.ty + ')</b><br>' + fmt(r.wood) + ' wood, ' + fmt(r.clay) + ' clay, ' + fmt(r.iron) + ' iron';
-        } else $('dlvp_next').textContent = plan && !stopped ? 'Nothing left to create. Use "Check result" to confirm.' : '';
-        go.disabled = busy || stopped || !plan || !queue.length;
-        $('dlvp_check').disabled = busy || !plan;
+        } else $('dlvp_next').textContent = plan && !queue.length && !limiter.halted ? 'Nothing left to create. Use "Check result" to confirm.' : '';
+        lock();
         if (plan) {
-            const next = queue.length && !stopped ? queue[0].n : -1;
+            const next = waiting ? queue[0].n : -1;
             for (const tr of $('dlvp_table').querySelectorAll('tbody tr')) {
                 const r = plan.sendRoutes[+tr.dataset.n];
-                tr.className = r.status === 'created' ? 'dlvp-done' : r.status.startsWith('exists') ? 'dlvp-exists' : r.status.startsWith('failed') ? 'dlvp-failed' : r.n === next ? 'dlvp-next' : '';
+                if (!r) continue;
+                tr.className = r.status === 'created' ? 'dlvp-done' : r.status === 'sent' ? 'dlvp-sent' : r.status.startsWith('exists') ? 'dlvp-exists' : r.status === 'failed' ? 'dlvp-failed' : r.n === next ? 'dlvp-next' : '';
                 tr.querySelector('.dlvp-st').textContent = r.status || (r.n === next ? 'next' : '');
             }
         }
     }
+    // Settles the routes that were sent but not yet seen. Each one must be in the route list; if one is not,
+    // the game did not create it (logged out, bot check, refused) and everything stops.
+    function confirmSent(existing) {
+        if (!unconfirmed.length) return;
+        const have = new Set(existing.map((x) => x.key));
+        const missing = unconfirmed.filter((r) => !have.has(routeKey(r)));
+        for (const r of unconfirmed) {
+            if (have.has(routeKey(r))) { r.status = 'created'; created++; } else r.status = 'failed';
+        }
+        const ok = unconfirmed.filter((r) => r.status === 'created');
+        unconfirmed = [];
+        if (missing.length) throw halt('The request for ' + routeName(missing[0]) + (missing.length > 1 ? ' and ' + (missing.length - 1) + ' more' : '') + ' was sent, but the route is not in the route list.');
+        confirmedOnce = true;
+        log(ok.length === 1 ? routeName(ok[0]) + ': created, confirmed in the route list' : ok.length + ' routes confirmed in the route list');
+    }
+    // One click = one route. Nothing here repeats by itself, and any failure ends in halt().
     async function createNext() {
-        if (busy || stopped || !plan || !queue.length) return;
+        if (limiter.halted) return onHalt();
+        if (busy || overLimit || !plan || !queue.length) return;
         busy = true; renderCreate();
         const r = queue[0];
-        let out;
-        try { out = await postRoute(r); } catch (e) { out = { ok: false, fatal: true, note: 'Network error: ' + e.message }; }
-        if (out.ok) { created++; queue.shift(); r.status = 'created'; log(r.startName + ' -> ' + r.targetName + ': ' + out.note); }
-        else if (out.fatal) { stopped = true; log('STOPPED at ' + r.startName + ' -> ' + r.targetName + ': ' + out.note, true); if (window.UI && UI.ErrorMessage) UI.ErrorMessage(out.note, 6000); }
-        else { failed++; queue.shift(); r.status = 'failed: ' + out.note; log(r.startName + ' -> ' + r.targetName + ' FAILED: ' + out.note, true); }
-        await sleep(GAP_MS);
+        try {
+            const shown = await postRoute(r);
+            queue.shift();
+            if (shown) { r.status = 'created'; created++; log(routeName(r) + ': created'); }
+            else {
+                r.status = 'sent'; unconfirmed.push(r);
+                const every = Math.min(50, Math.max(1, parseInt($('dlvp_verify').value, 10) || 1));
+                if (!confirmedOnce || unconfirmed.length >= every || !queue.length) confirmSent(await fetchExistingRoutes('confirming the route ' + routeName(r)));
+                else log(routeName(r) + ': sent');
+            }
+            if (!queue.length) {
+                await restoreGroup();
+                if (window.UI && UI.SuccessMessage) UI.SuccessMessage('All routes created (' + created + ')', 5000);
+            }
+        } catch (e) {
+            if (e.halt) { if (queue[0] === r) r.status = 'failed'; }
+            else if (e.cancel) log('Stopped because the planner was closed.', true);
+            else halt('Unexpected error while creating the route ' + routeName(r) + ' (' + e.message + ').');
+        }
         busy = false; renderCreate();
-        const go = $('dlvp_go');
-        if (!go.disabled) go.focus();
-        else if (!queue.length && !stopped && window.UI && UI.SuccessMessage) UI.SuccessMessage('All routes sent: ' + created + ' created, ' + failed + ' failed', 5000);
+        if (!$('dlvp_go').disabled) $('dlvp_go').focus();
     }
     async function checkResult() {
+        if (limiter.halted) return onHalt();
         if (busy || !plan) return;
         busy = true; renderCreate();
         try {
-            const have = new Set((await fetchExistingRoutes()).map((x) => x.key));
+            const existing = await fetchExistingRoutes('checking the route list');
+            await restoreGroup();
+            confirmSent(existing);
+            const have = new Set(existing.map((x) => x.key));
+            const planKeys = new Set(plan.sendRoutes.map(routeKey));
             const missing = plan.sendRoutes.filter((r) => !have.has(routeKey(r)));
-            log('Check: ' + have.size + ' routes exist in total, ' + (plan.sendRoutes.length - missing.length) + ' of ' + plan.sendRoutes.length + ' planned routes are there' + (missing.length ? ', ' + missing.length + ' missing' : ''), missing.length > 0);
             for (const r of plan.sendRoutes) if (have.has(routeKey(r)) && !r.status) r.status = 'exists';
-            if (missing.length) {
-                missing.forEach((r) => { r.status = ''; });
-                queue = missing; failed = 0; stopped = false; total = created + missing.length;
-                log('The missing routes are queued again.');
-            }
-        } catch (e) { log(e.message, true); }
+            missing.forEach((r) => { r.status = ''; });
+            queue = missing;
+            created = plan.sendRoutes.filter((r) => r.status === 'created').length;
+            log('Check: ' + have.size + ' routes exist in total, ' + (plan.sendRoutes.length - missing.length) + ' of ' + plan.sendRoutes.length + ' planned routes are there' + (missing.length ? ', ' + missing.length + ' missing and queued' : ''), missing.length > 0);
+            applyLimit(existing.length, existing.filter((x) => !planKeys.has(x.key)).length);
+        } catch (e) {
+            if (!e.halt) log(e.cancel ? 'Stopped because the planner was closed.' : e.message, true);
+        }
         busy = false; renderCreate();
         if (!$('dlvp_go').disabled) $('dlvp_go').focus();
     }
@@ -597,6 +729,19 @@
         const roleText = { stop: 'Stop', direct: 'Direct', feeder: 'To stop' };
         $('dlvp_table').innerHTML = '<thead><tr><th class="num">#</th><th>Status</th><th>From</th><th>To</th><th>Type</th><th class="num">Wood</th><th class="num">Clay</th><th class="num">Iron</th><th class="num">Merchants</th><th class="num">Fields</th><th class="num">Fields to mint</th><th>Mint</th></tr></thead><tbody>' +
             plan.routes.map((r, n) => '<tr data-n="' + n + '"><td class="num">' + (n + 1) + '</td><td class="dlvp-st"></td><td>' + esc(r.from.name) + ' (' + r.from.x + '|' + r.from.y + ')</td><td>' + esc(r.to.name) + ' (' + r.to.x + '|' + r.to.y + ')</td><td>' + roleText[r.role] + '</td><td class="num">' + fmt(r.wood) + '</td><td class="num">' + fmt(r.clay) + '</td><td class="num">' + fmt(r.iron) + '</td><td class="num">' + r.k + '</td><td class="num">' + r.hop.toFixed(1) + '</td><td class="num">' + r.from.dm.toFixed(1) + '</td><td>' + esc(mintName(r.from.mint)) + '</td></tr>').join('') + '</tbody>';
+        // The three coordinate lists: villages that send, villages that receive (mints and stops), and the rest.
+        const co = (v) => v.x + '|' + v.y;
+        const receivers = [...new Set(plan.mints.map(co).concat(plan.routes.filter((r) => !r.toMint).map((r) => co(r.to))))];
+        const lists = {
+            send: ['Send resources out', plan.routes.map((r) => co(r.from)), ''],
+            recv: ['Receive resources', receivers, ': ' + plan.mints.length + ' mint' + (plan.mints.length === 1 ? '' : 's') + ', ' + (receivers.length - plan.mints.length) + ' stops'],
+            none: ['No automatic route', plan.manual.concat(plan.unroutable).map(co), ''],
+        };
+        for (const key of Object.keys(lists)) {
+            const [title, coords, extra] = lists[key];
+            $('dlvp_l_' + key + '_h').textContent = title + ' (' + coords.length + extra + ')';
+            $('dlvp_l_' + key).value = coords.join(' ');
+        }
         const unroutable = plan.unroutable.length ? ' (plus ' + plan.unroutable.length + ' without enough merchants for a route)' : '';
         $('dlvp_manual_h').textContent = 'Villages with no route - pull these by hand (' + plan.manual.length + ')' + unroutable;
         $('dlvp_manual').innerHTML = '<thead><tr><th>Mint</th><th>Village</th><th class="num">Fields to mint</th><th class="num">Merchants</th></tr></thead><tbody>' +
@@ -734,31 +879,40 @@
     $('dlvp_calc').addEventListener('click', calculate);
     $('dlvp_go').addEventListener('click', createNext);
     $('dlvp_check').addEventListener('click', checkResult);
-    const onKey = (e) => {
-        if (e.key !== 'Enter' || root.style.display === 'none') return;
-        const t = e.target, tag = t && t.tagName;
-        if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && t.type !== 'button')) return;   // typing in a field
+    // Enter creates a route only while the "Create next route" button itself has the focus, so Enter anywhere
+    // else (the game page, a dropdown, another button) never sends anything. Holding it repeats, one at a time.
+    root.addEventListener('keydown', (e) => {
         const go = $('dlvp_go');
-        if (go.disabled) return;
+        if (e.key !== 'Enter' || e.target !== go || e.ctrlKey || e.altKey || e.metaKey) return;
         e.preventDefault();
-        go.click();
-    };
-    window.addEventListener('keydown', onKey);
-    $('dlvp_close').addEventListener('click', (e) => { e.preventDefault(); root.style.display = 'none'; });
-    window.__dlvPlanner = { show: () => { root.style.display = 'flex'; }, planNetwork, maxLevelStats, bonusFactor };
+        if (!go.disabled) go.click();
+    });
+    // "Copy" beside each coordinate list.
+    root.addEventListener('click', (e) => {
+        const b = e.target;
+        if (!b.classList || !b.classList.contains('dlvp-copy')) return;
+        const box = $(b.getAttribute('data-for'));
+        const done = () => { b.value = 'Copied'; setTimeout(() => { b.value = 'Copy'; }, 1200); };
+        box.focus(); box.select();
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(box.value).then(done, () => {});
+        else { try { if (document.execCommand('copy')) done(); } catch (err) { /* the text stays selected for Ctrl+C */ } }
+    });
+    // Closing stops the work in hand: the request already on its way finishes, nothing further is sent.
+    $('dlvp_close').addEventListener('click', (e) => { e.preventDefault(); cancelled = true; root.style.display = 'none'; });
+    window.__dlvPlanner = { show: () => { cancelled = false; root.style.display = 'flex'; if (limiter.halted) onHalt(); }, planNetwork, maxLevelStats, bonusFactor };
 
     // ------------------------------------------------------------------ start: read villages, groups and world speed
     (async function init() {
+        if (limiter.halted) { msg(''); return onHalt(); }     // another delivery script on this page already stopped
         try {
             const mpf = await fetchMinutesPerField();
             if (mpf) $('dlvp_mpf').value = mpf;
-            const all = await fetchOverview(0);
-            if (game_data.group_id != null && String(game_data.group_id) !== '0') {
-                await gameRequest(game_data.link_base_pure + 'overview_villages&mode=prod&group=' + game_data.group_id);   // put your selected group back
-            }
+            const all = await fetchOverview(0, 'your village list');
+            await restoreGroup();
             allVillages = all.villages.sort((a, b) => a.name.localeCompare(b.name));
             groups = all.groups;
             if (saved.packs) $('dlvp_packs').value = saved.packs;
+            if (saved.split === 'coin') root.querySelector('input[name="dlvp_split"][value="coin"]').checked = true;
             if (saved.maxRoutes) $('dlvp_max').value = saved.maxRoutes;
             if (saved.assume === false) $('dlvp_assume').checked = false;
             const ids = new Set(allVillages.map((v) => String(v.id))), gids = new Set(groups.map((g) => g.id));
@@ -769,10 +923,11 @@
                 if (mints.length) mints.forEach((v) => addRow(v.id, guessGroup(v.name)));
                 else addRow('', '');
             }
-            $('dlvp_add').disabled = false; $('dlvp_calc').disabled = false;
+            ready = true; lock();
             msg(allVillages.length + ' villages and ' + (groups.length - 1) + ' groups read.' + (mpf ? '' : ' Enter the merchant minutes per field.'), !mpf);
         } catch (e) {
-            msg(e.message, true);
+            if (e.halt) msg('');
+            else msg(e.cancel ? 'Closed before your villages were read. Refresh the page and run the script again.' : e.message, true);
         }
     })();
 })();
