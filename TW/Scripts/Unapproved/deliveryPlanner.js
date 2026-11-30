@@ -119,13 +119,20 @@
             const m = [...text.matchAll(/(\d{1,3})\|(\d{1,3})/g)].pop();
             if (!m) continue;
             const bonus = row.querySelector('.bonus_icon');
+            const bonusText = bonus ? bonus.getAttribute('title') || '' : '';
+            const held = (type) => { const el = row.cells[3] && row.cells[3].querySelector('.' + type); return el ? toInt(el.textContent) : 0; };
+            // Bonus villages that produce more: "30% more resources are produced (all resource types)" or
+            // "100% higher clay production" (English wording; anything else is taken as no production bonus).
+            const all = /(\d+)% more resources are produced/.exec(bonusText), one = /(\d+)% higher (wood|clay|iron) production/.exec(bonusText);
             villages.push({
                 id: toInt(label.getAttribute('data-id')),
                 name: text.replace(/\s*\(\d{1,3}\|\d{1,3}\)\s*K\d+\s*$/, ''),
                 x: +m[1], y: +m[2],
                 capacity: toInt(row.cells[4] ? row.cells[4].textContent : 0),
                 merchants: market ? toInt(market.textContent.split('/')[1]) : 0,
-                storageBonus: !!(bonus && /storage/i.test(bonus.getAttribute('title') || '')),
+                storageBonus: /storage/i.test(bonusText),
+                stock: [held('wood'), held('stone'), held('iron')],                     // what the village holds now
+                prodBonus: ['wood', 'clay', 'iron'].map((r) => (all ? +all[1] / 100 : 0) + (one && one[2] === r ? +one[1] / 100 : 0)),
             });
         }
         const head = doc.querySelector('#production_table th:nth-child(2)');
@@ -172,16 +179,65 @@
         groupsLeft = [];
     }
 
-    async function fetchMinutesPerField() {
-        const cached = parseFloat(localStorage.getItem(STORE_KEY + '_mpf'));
-        if (cached > 0) return cached;
+    // World settings (interface.php?func=get_config): speed and base mine production. Read once per world.
+    async function fetchWorld() {
+        try { const c = JSON.parse(localStorage.getItem(STORE_KEY + '_world') || 'null'); if (c && c.speed > 0) return c; } catch (e) { /* read it again */ }
         const { text } = await gameRequest('/interface.php?func=get_config', null, 'reading the world settings', false);
         if (!/<config[\s>]/.test(text)) throw halt('The world settings did not come back as expected (another page was returned).');
-        const m = text.match(/<speed>\s*([\d.]+)\s*<\/speed>/);
-        if (!m || !(+m[1] > 0)) return null;                     // answered, but without a speed: the user types it in
-        const mpf = Math.round((6 / +m[1]) * 1000) / 1000;       // merchants: 6 minutes per field at world speed 1
-        localStorage.setItem(STORE_KEY + '_mpf', mpf);
-        return mpf;
+        const num = (tag) => { const m = text.match(new RegExp('<' + tag + '>\\s*([\\d.]+)\\s*</' + tag + '>')); return m ? +m[1] : null; };
+        const speed = num('speed');
+        if (!(speed > 0)) return null;                           // answered, but without a speed: the user types the minutes per field in
+        const world = { speed, baseProd: num('base_production') || 30, mpf: Math.round((6 / speed) * 1000) / 1000 };   // merchants: 6 minutes per field at speed 1
+        localStorage.setItem(STORE_KEY + '_world', JSON.stringify(world));
+        return world;
+    }
+
+    // What one mine produces per hour: base x 1.163118^(level - 1) x world speed (level 30 = 2,400 at speed 1).
+    // Checked against three villages in saved pages (levels 24, 29 and 30); bonuses and flags come on top.
+    const MINE_GROWTH = 1.163118;
+    const mineRate = (level, world) => (level > 0 ? world.baseProd * Math.pow(MINE_GROWTH, level - 1) : 5) * world.speed;
+
+    // Mine levels per village, from the buildings overview. NOT yet checked against a saved copy of that page, so it
+    // is read two ways (cell class b_wood / b_stone / b_iron, or the column under the building's header) and any
+    // village that cannot be read is simply left out; those are then taken as level 30.
+    function parseMines(doc) {
+        const out = new Map(), table = doc.querySelector('#buildings_table');
+        if (!table) return out;
+        const col = {}, headRow = table.querySelector('tr');
+        if (headRow) {
+            [...headRow.cells].forEach((th, i) => {
+                for (const b of ['wood', 'stone', 'iron']) if (new RegExp('order=' + b + '(&|"|$)|buildings/' + b + '[._]|/' + b + '\\.(png|webp)').test(th.innerHTML)) col[b] = i;
+            });
+        }
+        for (const row of table.querySelectorAll('tr')) {
+            const label = row.querySelector('.quickedit-vn'), byRowId = /^v_(\d+)$/.exec(row.id || '');
+            const id = label ? toInt(label.getAttribute('data-id')) : byRowId ? +byRowId[1] : 0;
+            if (!id) continue;
+            const levels = ['wood', 'stone', 'iron'].map((b) => {
+                const cell = row.querySelector('td.b_' + b) || (col[b] != null ? row.cells[col[b]] : null);
+                const m = cell && /\d+/.exec(cell.textContent);
+                return m && +m[0] <= 30 ? +m[0] : null;
+            });
+            if (levels.every((x) => x != null)) out.set(id, levels);
+        }
+        return out;
+    }
+    // One request, kept for 12 hours (mine levels change rarely). A failed request stops everything like any other;
+    // a page that arrives but cannot be read just means level 30 is assumed.
+    async function fetchMines() {
+        const cacheKey = STORE_KEY + '_mines';
+        try {
+            const c = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+            if (c && Date.now() - c.at < 12 * 3600 * 1000 && c.levels && Object.keys(c.levels).length) return new Map(Object.keys(c.levels).map((k) => [+k, c.levels[k]]));
+        } catch (e) { /* read it again */ }
+        const doing = 'reading the mine levels';
+        groupsLeft.push('0');
+        const { text } = await gameRequest(game_data.link_base_pure + 'overview_villages&mode=buildings&group=0&page=-1', null, doing);
+        const doc = toDoc(text);
+        if (!doc.querySelector('#buildings_table') && !doc.querySelector('.group-menu-item')) throw halt('The buildings overview did not come back while ' + doing + ' (logged out?).');
+        const mines = parseMines(doc);
+        if (mines.size) { const levels = {}; mines.forEach((v, k) => { levels[k] = v; }); localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), levels })); }
+        return mines;
     }
 
     const routeKey = (r) => r.sx + '|' + r.sy + '>' + r.tx + '|' + r.ty;
@@ -268,7 +324,9 @@
     }
 
     /*
-     * senders: [{id, name, x, y, mint (index into mints), mer (merchants), cap (warehouse capacity per resource)}]
+     * senders: [{id, name, x, y, mint (index into mints), mer (merchants), cap (warehouse capacity per resource),
+     *            prod (what its mines produce, loads per hour; optional),
+     *            stock [wood, clay, iron] held now and prodBy [wood, clay, iron] per hour (both only for opt.fromStock)}]
      * mints:   [{id, name, x, y}]
      * Returns {routes, manual, unroutable, stats}. Each route: {from, to (sender or mint), toMint, role, k, wood, clay, iron, hop}.
      */
@@ -278,19 +336,36 @@
         //           packsPct get a stop as well (simulated: no different at the planned rate, clearly better above it).
         // minSave:  a village only sends to a stop if that trip is at least this many fields shorter than going direct.
         // detour:   ... and only if the path through the stop is at most this much longer than the straight line.
-        const o = Object.assign({ packsPct: 300, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, ratio: [1, 1, 1], headroom: 1.15, minSave: 2, detour: 1.15, tickLossMin: 2, pullEveryMin: 30, awakeFrac: 16 / 24 }, opt || {});
+        // fromStock: overnight mode. No packs and nobody pulling by hand: each village has to send what it holds now,
+        //           plus what its mines add, within `hours`. Routes go to the villages with the most to send.
+        const o = Object.assign({ packsPct: 300, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, ratio: [1, 1, 1], headroom: 1.15, minSave: 2, detour: 1.15, tickLossMin: 2, pullEveryMin: 30, awakeFrac: 16 / 24, fromStock: false }, opt || {});
         const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
         const tmin = (a, b) => Math.max(1, Math.round(D(a, b) * o.mpf));         // one-way minutes
         const cyc = (a, b) => (2 * tmin(a, b) + o.tickLossMin) / 60;              // hours per round trip
-        const lamAt = (s, pct) => ((pct / 100) * 3 * s.cap) / o.hours / 1000;    // loads (1000 resources) per hour to keep up
+        // loads (1000 resources) per hour a village has to send to keep up: its share of the packs plus its own mines
+        const lamAt = (s, pct) => ((pct / 100) * 3 * s.cap) / o.hours / 1000 + (s.prod || 0);
+        // A delivery fills k merchants exactly: wood and clay by the ratio (rounded down), iron takes the rest.
+        const parts = o.ratio[0] + o.ratio[1] + o.ratio[2];
+        const sizeOf = (s) => {
+            const k = Math.floor(s.mer / o.chunks), load = k * 1000;
+            const wood = Math.floor((load * o.ratio[0]) / parts), clay = Math.floor((load * o.ratio[1]) / parts);
+            return { k, a: [wood, clay, load - wood - clay] };
+        };
+        // Overnight mode: loads per hour the village must send to be empty at the end. Only whole deliveries count,
+        // so a village that is short of one resource has less to send than its total suggests.
+        const stockRate = (s) => {
+            const z = sizeOf(s), have = (i) => (s.stock ? s.stock[i] : 0) + (s.prodBy ? s.prodBy[i] : 0) * o.hours;
+            return (Math.max(0, Math.floor(Math.min(have(0) / z.a[0], have(1) / z.a[1], have(2) / z.a[2]))) * z.k) / o.hours;
+        };
+        const headroom = o.fromStock ? 1 : o.headroom;
 
         const unroutable = senders.filter((s) => Math.floor(s.mer / o.chunks) < 1);
         const V = senders.filter((s) => Math.floor(s.mer / o.chunks) >= 1).map((s, idx) => {
             const m = mints[s.mint];
-            const lam = lamAt(s, o.packsPct * o.headroom);
+            const lam = o.fromStock ? stockRate(s) : lamAt(s, o.packsPct * headroom);
             const cm = cyc(s, m);
             const pull = (Math.ceil((2 * tmin(s, m) + 1) / o.pullEveryMin) * o.pullEveryMin) / 60;
-            const manualCap = (s.mer * o.awakeFrac) / pull;
+            const manualCap = o.fromStock ? 0 : (s.mer * o.awakeFrac) / pull;
             return Object.assign({}, s, {
                 idx, dm: D(s, m), lam, capOut: s.mer / cm, direct: Math.min(lam, s.mer / cm),
                 struggling: lam * cm > s.mer + 1e-9, manualCap, manualRate: Math.min(lam, manualCap),
@@ -299,6 +374,10 @@
         const N = V.length;
         const nManual = Math.max(0, N - o.maxRoutes);
         const byDist = V.slice().sort((a, b) => a.dm - b.dm || a.id - b.id);
+        // Which villages go without a route when there are more villages than routes. Normally the ones nearest
+        // their mint, because those are pulled by hand. Overnight nobody pulls, so it is the ones with least to send.
+        const manualOrder = o.fromStock ? V.slice().sort((a, b) => a.direct - b.direct || a.dm - b.dm || a.id - b.id) : byDist;
+        const manualRank = new Map(manualOrder.map((v, i) => [v.idx, i]));
         const strugglers = V.filter((v) => v.struggling);
 
         // Possible stops for each struggling village: nearer the same mint, a worthwhile saving, and close to the straight line
@@ -368,16 +447,17 @@
             return { target, nFeed, total };
         }
 
-        // Manual villages must be the nearest ones that are not stops, so shrink the stop set until that holds
+        // Villages without a route must be the first ones in manualOrder that are not stops, so shrink the stop set
+        // until no unused stop candidate should have been left without a route instead
         function solve(radius) {
             let allowed = new Set(V.filter((v) => !v.struggling && v.dm <= radius && v.capOut > v.lam).map((v) => v.idx));
             let res = null, manualSet = null;
             for (let it = 0; it < 12; it++) {
-                manualSet = new Set(byDist.filter((v) => !allowed.has(v.idx)).slice(0, nManual).map((v) => v.idx));
+                manualSet = new Set(manualOrder.filter((v) => !allowed.has(v.idx)).slice(0, nManual).map((v) => v.idx));
                 res = assign(allowed, manualSet);
-                const worst = Math.max(-Infinity, ...[...manualSet].map((i) => V[i].dm));
+                const worst = Math.max(-1, ...[...manualSet].map((i) => manualRank.get(i)));
                 const used = new Set([...allowed].filter((i) => res.nFeed[i] > 0));
-                const violates = [...allowed].some((i) => !used.has(i) && V[i].dm < worst - 1e-9);
+                const violates = [...allowed].some((i) => !used.has(i) && manualRank.get(i) < worst);
                 allowed = used;
                 if (!violates) break;
             }
@@ -394,10 +474,8 @@
             if (best.manualSet.has(v.idx)) continue;
             const c = best.res.target.get(v.idx);
             const to = c ? V[c.j] : mints[v.mint];
-            // The delivery fills k merchants exactly: wood and clay by the ratio (rounded down), iron takes the rest.
-            const k = Math.floor(v.mer / o.chunks), load = k * 1000, parts = o.ratio[0] + o.ratio[1] + o.ratio[2];
-            const wood = Math.floor((load * o.ratio[0]) / parts), clay = Math.floor((load * o.ratio[1]) / parts);
-            routes.push({ from: v, to, toMint: !c, role: best.stops.has(v.idx) ? 'stop' : c ? 'feeder' : 'direct', k, wood, clay, iron: load - wood - clay, hop: D(v, to) });
+            const z = sizeOf(v);
+            routes.push({ from: v, to, toMint: !c, role: best.stops.has(v.idx) ? 'stop' : c ? 'feeder' : 'direct', k: z.k, wood: z.a[0], clay: z.a[1], iron: z.a[2], hop: D(v, to) });
         }
         const rank = { stop: 0, direct: 1, feeder: 2 };                             // forwarding routes first, feeds last
         routes.sort((p, q) => rank[p.role] - rank[q.role] || p.from.mint - q.from.mint || p.from.dm - q.from.dm);
@@ -417,9 +495,15 @@
             }
             return need ? (100 * total) / need : 0;
         };
+        // Overnight mode: how much there is to send, and how much of it the network gets to the mints in time.
+        const toSend = V.reduce((s, v) => s + v.lam, 0), share = toSend ? (100 * best.res.total) / toSend : 0;
         return {
             routes, manual, unroutable,
-            stats: { villages: N, routes: routes.length, stops: best.stops.size, feeders: routes.filter((r) => r.role === 'feeder').length, direct: routes.filter((r) => r.role === 'direct').length, manual: manual.length, estimate: keptUpAt(o.packsPct), estimateAbove: keptUpAt(o.packsPct * o.headroom), strugglers: strugglers.length },
+            stats: {
+                villages: N, routes: routes.length, stops: best.stops.size, feeders: routes.filter((r) => r.role === 'feeder').length, direct: routes.filter((r) => r.role === 'direct').length, manual: manual.length, strugglers: strugglers.length,
+                estimate: o.fromStock ? share : keptUpAt(o.packsPct), estimateAbove: o.fromStock ? share : keptUpAt(o.packsPct * headroom),
+                toSend: toSend * o.hours * 1000, sent: best.res.total * o.hours * 1000,
+            },
         };
     }
     // <<< PLANNER CORE
@@ -494,7 +578,10 @@
         '<label>Merchant minutes per field <input type="number" id="dlvp_mpf" step="0.01" min="0.01"></label>' +
         '<label title="Villages with no route are not pulled while you sleep. Routes keep running.">Sleep per day (hours) <input type="number" id="dlvp_sleep" value="8" min="0" max="23" step="0.5"></label>' +
         '<label title="How often you pull the villages that have no route while you are awake.">Pull by hand every (minutes) <input type="number" id="dlvp_pull" value="30" min="1"></label>' +
+        '<label title="Added to what the mines produce at their level: premium production bonus, flags and the like. Filled in from the village you are in.">Mine production bonus (%) <input type="number" id="dlvp_prodbonus" value="20" min="0" max="300"></label>' +
         '<label><input type="checkbox" id="dlvp_assume" checked> Assume market 25 and warehouse 30 everywhere</label>' +
+        '<label title="For when you will be away and use no more packs. Routes are planned to move what each village holds now (read again when you calculate) plus what its mines add, within the sleep hours. Villages with the least to send get no route. Hand pulling and the pack setting are ignored, and the villages are taken as they are, not at market 25.">' +
+        '<input type="checkbox" id="dlvp_night"> Overnight: no more packs, empty what the villages hold now</label>' +
         '</div>' +
         '<input type="button" class="btn" id="dlvp_calc" value="Calculate network" disabled><span class="dlvp-msg" id="dlvp_msg">Reading your villages&hellip;</span>' +
         '<div id="dlvp_result" style="display:none">' +
@@ -524,6 +611,7 @@
 
     // ------------------------------------------------------------------ state
     let allVillages = [], groups = [];
+    let world = { speed: 1, baseProd: 30, mpf: 6 }, mines = new Map();   // replaced when the page has been read
     let plan = null, nodes = [], nodeById = new Map(), feedersOf = new Map();
     let queue = [], unconfirmed = [], created = 0, skipped = 0;
     let busy = false, ready = false, overLimit = false, confirmedOnce = false, haltShown = false;
@@ -588,18 +676,25 @@
         if (!rows.length || rows.some((r) => !r.mint || !r.group)) return msg('Choose a mint village and a group in every row.', true);
         if (new Set(rows.map((r) => r.mint)).size < rows.length) return msg('Each mint village can only be listed once.', true);
         const sleep = parseFloat($('dlvp_sleep').value), pullEvery = parseFloat($('dlvp_pull').value);
+        const prodBonus = parseFloat($('dlvp_prodbonus').value), night = $('dlvp_night').checked;
         if (!(packs > 0) || !(maxRoutes > 0) || !(mpf > 0)) return msg('Packs, max routes and minutes per field must all be above zero.', true);
         if (!(sleep >= 0 && sleep < 24)) return msg('Sleep per day must be from 0 to under 24 hours.', true);
         if (!(pullEvery > 0)) return msg('The minutes between pulls by hand must be above zero.', true);
+        if (!(prodBonus >= 0)) return msg('The mine production bonus must be zero or more.', true);
+        if (night && !(sleep > 0)) return msg('Overnight mode plans for the sleep hours, so those must be above zero.', true);
         busy = true; lock();
         try {
-            localStorage.setItem(STORE_KEY, JSON.stringify({ rows, packs, maxRoutes, split, sleep, pullEvery, assume: $('dlvp_assume').checked }));
+            localStorage.setItem(STORE_KEY, JSON.stringify({ rows, packs, maxRoutes, split, sleep, pullEvery, prodBonus, assume: $('dlvp_assume').checked }));
             // All requests of this step first: the groups not read yet, the existing routes, then your group back.
             for (const g of new Set(rows.map((r) => r.group))) {
                 if (groupCache.has(g)) continue;
                 const name = (groups.find((x) => x.id === g) || { name: g }).name;
                 msg('Reading group ' + name + '…');
                 groupCache.set(g, new Set((await fetchOverview(g, 'the group ' + name)).villages.map((v) => v.id)));
+            }
+            if (night) {                 // overnight mode plans from what the villages hold right now, so read that again
+                msg('Reading what the villages hold now…');
+                allVillages = (await fetchOverview(0, 'what the villages hold now')).villages.sort((a, b) => a.name.localeCompare(b.name));
             }
             msg('Reading the routes that already exist…');
             const existing = await fetchExistingRoutes('reading the routes that already exist');
@@ -619,21 +714,30 @@
                     if (d < bestD) { bestD = d; bestMint = k; }
                 });
                 if (bestMint < 0) continue;
-                const st = assume ? maxLevelStats(v) : { mer: v.merchants, cap: v.capacity };
-                senders.push({ id: v.id, name: v.name, x: v.x, y: v.y, mint: bestMint, mer: st.mer, cap: st.cap, merNow: v.merchants });
+                // Overnight mode takes the villages as they are; otherwise the "assume market 25" box decides.
+                const st = assume && !night ? maxLevelStats(v) : { mer: v.merchants, cap: v.capacity };
+                // What the mines add per hour: by level (30 where the level could not be read), world speed, the
+                // account-wide bonus from the box, and the village's own production bonus if it is a bonus village.
+                const levels = mines.get(v.id) || [30, 30, 30];
+                const prodBy = levels.map((lv, i) => mineRate(lv, world) * (1 + prodBonus / 100 + (v.prodBonus ? v.prodBonus[i] : 0)));
+                senders.push({ id: v.id, name: v.name, x: v.x, y: v.y, mint: bestMint, mer: st.mer, cap: st.cap, merNow: v.merchants, stock: v.stock, prodBy, prod: (prodBy[0] + prodBy[1] + prodBy[2]) / 1000 });
             }
             if (!senders.length) throw new Error('The chosen groups contain no villages apart from the mints.');
-            // The network is the same for both options; only the split of each delivery into wood, clay and iron differs.
-            // Villages with no route are pulled by hand every `pullEvery` minutes, except while you sleep.
-            const next = planNetwork(senders, mints, { packsPct: packs, mpf, maxRoutes, chunks: CHUNKS_PER_VILLAGE, ratio: split === 'coin' ? COIN_RATIO : [1, 1, 1], headroom: PLAN_HEADROOM, minSave: MIN_SAVING_FIELDS, detour: MAX_DETOUR, pullEveryMin: pullEvery, awakeFrac: (24 - sleep) / 24 });
+            // The network is the same for both delivery options; only the split of each delivery into wood, clay and iron differs.
+            // Normally: villages with no route are pulled by hand every `pullEvery` minutes, except while you sleep.
+            // Overnight: no packs and no pulls, and `sleep` hours to move what the villages hold.
+            const next = planNetwork(senders, mints, { packsPct: packs, mpf, maxRoutes, chunks: CHUNKS_PER_VILLAGE, ratio: split === 'coin' ? COIN_RATIO : [1, 1, 1], headroom: PLAN_HEADROOM, minSave: MIN_SAVING_FIELDS, detour: MAX_DETOUR, pullEveryMin: pullEvery, awakeFrac: (24 - sleep) / 24, fromStock: night, hours: night ? sleep : 24 });
+            if (!next.routes.length) throw new Error(night ? 'No village holds a full delivery, so there is nothing to plan.' : 'No routes could be planned for these villages.');
             next.mints = mints;
+            next.night = night;
+            next.hours = sleep;
             next.packs = packs;
             next.maxRoutes = maxRoutes;
             next.sendRoutes = next.routes.map((r, n) => ({ n, startId: r.from.id, sx: r.from.x, sy: r.from.y, tx: r.to.x, ty: r.to.y, wood: r.wood, clay: r.clay, iron: r.iron, startName: r.from.name, targetName: r.to.name, status: '' }));
             plan = next;                 // the old plan is only replaced once everything has been read
             startCreation(existing);
             renderPlan();
-            msg(plan.stats.routes + ' routes planned for ' + plan.stats.villages + ' villages.');
+            msg(plan.stats.routes + ' routes planned for ' + plan.stats.villages + ' villages' + (night ? ', from what they hold now.' : '.'));
         } catch (e) {
             if (e.halt) msg('');
             else msg(e.cancel ? 'Stopped because the planner was closed. Your selected group in the game may have been left changed.' : e.message, true);
@@ -754,8 +858,10 @@
     function renderPlan() {
         $('dlvp_result').style.display = '';
         const s = plan.stats;
-        const cards = [[s.routes + ' / ' + $('dlvp_max').value, 'Routes used'], [s.direct, 'Send direct'], [s.feeders, 'Send to a stop'], [s.stops, 'Stops (all forward)'], [s.manual, 'No route'],
-            [s.estimate.toFixed(1) + '%', 'Kept up with at ' + plan.packs + '% packs (model)'], [s.estimateAbove.toFixed(1) + '%', 'at ' + Math.round(plan.packs * PLAN_HEADROOM) + '% packs (model)']];
+        const millions = (n) => (n / 1e6).toFixed(1) + 'M';
+        const cards = [[s.routes + ' / ' + $('dlvp_max').value, 'Routes used'], [s.direct, 'Send direct'], [s.feeders, 'Send to a stop'], [s.stops, 'Stops (all forward)'], [s.manual, 'No route']].concat(plan.night
+            ? [[millions(s.toSend), 'To send (whole deliveries, incl. ' + plan.hours + 'h of mines)'], [millions(s.sent) + ' (' + s.estimate.toFixed(0) + '%)', 'Sent within ' + plan.hours + 'h (model)']]
+            : [[s.estimate.toFixed(1) + '%', 'Kept up with at ' + plan.packs + '% packs (model)'], [s.estimateAbove.toFixed(1) + '%', 'at ' + Math.round(plan.packs * PLAN_HEADROOM) + '% packs (model)']]);
         $('dlvp_stats').innerHTML = cards.map(([v, l]) => '<div class="dlvp-stat"><b>' + v + '</b>' + l + '</div>').join('');
         const mintName = (k) => plan.mints[k].name.replace(/ Noble$/, '');
         const roleText = { stop: 'Stop', direct: 'Direct', feeder: 'To stop' };
@@ -775,7 +881,7 @@
             $('dlvp_l_' + key).value = coords.join(' ');
         }
         const unroutable = plan.unroutable.length ? ' (plus ' + plan.unroutable.length + ' without enough merchants for a route)' : '';
-        $('dlvp_manual_h').textContent = 'Villages with no route - pull these by hand (' + plan.manual.length + ')' + unroutable;
+        $('dlvp_manual_h').textContent = (plan.night ? 'Villages with no route - the ones with the least to send (' : 'Villages with no route - pull these by hand (') + plan.manual.length + ')' + unroutable;
         $('dlvp_manual').innerHTML = '<thead><tr><th>Mint</th><th>Village</th><th class="num">Fields to mint</th><th class="num">Merchants</th></tr></thead><tbody>' +
             plan.manual.map((v) => '<tr><td>' + esc(mintName(v.mint)) + '</td><td>' + esc(v.name) + ' (' + v.x + '|' + v.y + ')</td><td class="num">' + v.dm.toFixed(1) + '</td><td class="num">' + v.mer + '</td></tr>').join('') +
             plan.unroutable.map((v) => '<tr><td>' + esc(mintName(v.mint)) + '</td><td>' + esc(v.name) + ' (' + v.x + '|' + v.y + ')</td><td class="num"></td><td class="num">' + v.mer + '</td></tr>').join('') + '</tbody>';
@@ -937,12 +1043,20 @@
     (async function init() {
         if (limiter.halted) { msg(''); return onHalt(); }     // another delivery script on this page already stopped
         try {
-            const mpf = await fetchMinutesPerField();
-            if (mpf) $('dlvp_mpf').value = mpf;
+            const w = await fetchWorld();
+            if (w) { world = w; $('dlvp_mpf').value = w.mpf; }
+            const mpf = w ? w.mpf : null;
             const all = await fetchOverview(0, 'your village list');
+            mines = await fetchMines();
             await restoreGroup();
             allVillages = all.villages.sort((a, b) => a.name.localeCompare(b.name));
             groups = all.groups;
+            // Mine production bonus: what you saved, else what the village you are in really produces compared with
+            // its mine level (minus its own share if it is a production bonus village), else 20%.
+            const here = game_data.village || {}, hereLevel = here.buildings ? +here.buildings.wood : 0, hereRow = allVillages.find((v) => v.id === here.id);
+            const seen = hereLevel > 0 && here.wood_prod > 0 ? Math.round(((here.wood_prod * 3600) / mineRate(hereLevel, world) - 1 - (hereRow ? hereRow.prodBonus[0] : 0)) * 100) : null;
+            if (saved.prodBonus >= 0) $('dlvp_prodbonus').value = saved.prodBonus;
+            else if (seen != null && seen >= 0 && seen <= 300) $('dlvp_prodbonus').value = seen;
             if (saved.packs) $('dlvp_packs').value = saved.packs;
             if (saved.split === 'coin') root.querySelector('input[name="dlvp_split"][value="coin"]').checked = true;
             if (saved.maxRoutes) $('dlvp_max').value = saved.maxRoutes;
@@ -958,7 +1072,10 @@
                 else addRow('', '');
             }
             ready = true; lock();
-            msg(allVillages.length + ' villages and ' + (groups.length - 1) + ' groups read.' + (mpf ? '' : ' Enter the merchant minutes per field.'), !mpf);
+            const withMines = allVillages.filter((v) => mines.has(v.id)).length;
+            msg(allVillages.length + ' villages and ' + (groups.length - 1) + ' groups read. ' +
+                (withMines === allVillages.length ? 'Mine levels read for all of them.' : withMines ? 'Mine levels read for ' + withMines + '; the rest are taken as level 30.' : 'Mine levels could not be read, so level 30 is assumed.') +
+                (mpf ? '' : ' Enter the merchant minutes per field.'), !mpf);
         } catch (e) {
             if (e.halt) msg('');
             else msg(e.cancel ? 'Closed before your villages were read. Refresh the page and run the script again.' : e.message, true);
