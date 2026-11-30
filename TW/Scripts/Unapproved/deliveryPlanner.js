@@ -197,9 +197,10 @@
     const MINE_GROWTH = 1.163118;
     const mineRate = (level, world) => (level > 0 ? world.baseProd * Math.pow(MINE_GROWTH, level - 1) : 5) * world.speed;
 
-    // Mine levels per village, from the buildings overview. NOT yet checked against a saved copy of that page, so it
-    // is read two ways (cell class b_wood / b_stone / b_iron, or the column under the building's header) and any
-    // village that cannot be read is simply left out; those are then taken as level 30.
+    // Mine levels per village, from the buildings overview. Checked against a saved copy of that page (30 Nov 2026):
+    // rows are <tr id="v_<id>"> with the usual .quickedit-vn, and each building is a cell like
+    // <td class="upgrade_building b_wood">30</td>. The column under the building's header is a second way in, in
+    // case the classes change. A village that cannot be read is left out and then taken as level 30.
     function parseMines(doc) {
         const out = new Map(), table = doc.querySelector('#buildings_table');
         if (!table) return out;
@@ -225,17 +226,28 @@
     // One request, kept for 12 hours (mine levels change rarely). A failed request stops everything like any other;
     // a page that arrives but cannot be read just means level 30 is assumed.
     async function fetchMines() {
-        const cacheKey = STORE_KEY + '_mines';
+        const cacheKey = STORE_KEY + '_mines2';
         try {
             const c = JSON.parse(localStorage.getItem(cacheKey) || 'null');
             if (c && Date.now() - c.at < 12 * 3600 * 1000 && c.levels && Object.keys(c.levels).length) return new Map(Object.keys(c.levels).map((k) => [+k, c.levels[k]]));
         } catch (e) { /* read it again */ }
         const doing = 'reading the mine levels';
+        const base = game_data.link_base_pure + 'overview_villages&mode=buildings&group=0';
+        const read = async (page, what) => {
+            const doc = toDoc((await gameRequest(base + '&page=' + page, null, what)).text);
+            if (!doc.querySelector('#buildings_table') && !doc.querySelector('.group-menu-item')) throw halt('The buildings overview did not come back while ' + what + ' (logged out?).');
+            return doc;
+        };
         groupsLeft.push('0');
-        const { text } = await gameRequest(game_data.link_base_pure + 'overview_villages&mode=buildings&group=0&page=-1', null, doing);
-        const doc = toDoc(text);
-        if (!doc.querySelector('#buildings_table') && !doc.querySelector('.group-menu-item')) throw halt('The buildings overview did not come back while ' + doing + ' (logged out?).');
+        const doc = await read(-1, doing);
         const mines = parseMines(doc);
+        // The header says "Village (N)". If fewer came back and the page offers other pages, the game has split the
+        // list in spite of page=-1, so read the pages one by one, as for the production overview.
+        const headRow = doc.querySelector('#buildings_table tr'), count = headRow && /\((\d+)\)/.exec(headRow.textContent);
+        const pages = doc.querySelectorAll('.paged-nav-item').length;
+        if (count && mines.size < +count[1] && pages > 0) {
+            for (let p = 0; p < pages + 1 && mines.size < +count[1]; p++) parseMines(await read(p, doing + ' (page ' + (p + 1) + ')')).forEach((v, k) => mines.set(k, v));
+        }
         if (mines.size) { const levels = {}; mines.forEach((v, k) => { levels[k] = v; }); localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), levels })); }
         return mines;
     }
