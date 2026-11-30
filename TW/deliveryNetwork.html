@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TW Delivery Network</title>
+    <link rel="icon" href="https://dsen.innogamescdn.com/asset/7d1f39b6/graphic/favicon-32x32.webp">
+    <link rel="stylesheet" href="tw-tools.css">
+    <style>
+        /* Role colours for the network map. Dark values are the default (tw-tools.css is dark-first). */
+        :root {
+            --net-direct: #3987e5;
+            --net-feeder: #d95926;
+            --net-stop: #199e70;
+            --net-manual: #9aa3b5;
+            --net-mint: #f6b93b;
+        }
+        [data-theme="light"] {
+            --net-direct: #2a78d6;
+            --net-feeder: #eb6834;
+            --net-stop: #1baf7a;
+            --net-manual: #7b6a5c;
+            --net-mint: #f0c800;
+        }
+        .net-controls { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; justify-content: center; margin-bottom: 12px; font-size: 14px; }
+        .net-controls label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; cursor: pointer; }
+        .net-controls select, .net-controls input[type="text"] { background: var(--tw-bg-input); color: var(--tw-text); border: 1px solid var(--tw-border); border-radius: 4px; padding: 6px 8px; font-size: 14px; }
+        .net-controls input[type="text"] { width: 150px; }
+        .net-canvas-wrap { position: relative; display: inline-block; max-width: 100%; }
+        .net-canvas-wrap canvas { cursor: crosshair; display: block; }
+        .net-canvas-wrap .tw-tooltip { white-space: nowrap; text-align: left; }
+        .net-hint { color: var(--tw-text-muted); font-size: 12px; margin-top: 6px; }
+        .net-detail { margin-top: 12px; min-height: 64px; text-align: left; font-size: 14px; line-height: 1.5; }
+        .net-detail b { color: var(--tw-highlight); }
+        .net-legend-shape { width: 18px; height: 18px; display: inline-block; vertical-align: middle; }
+        .net-table-wrap { max-height: 420px; overflow: auto; border: 1px solid var(--tw-border); border-radius: 6px; }
+        table.net-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        table.net-table th, table.net-table td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--tw-grid-line); white-space: nowrap; }
+        table.net-table th { position: sticky; top: 0; background: var(--tw-bg-input); color: var(--tw-text-label); cursor: pointer; user-select: none; }
+        table.net-table td.num, table.net-table th.num { text-align: right; font-family: var(--tw-font-mono); }
+        table.net-table tr:hover td { background: var(--tw-bg-input); }
+        details.net-details { margin-bottom: 12px; }
+        details.net-details summary { cursor: pointer; font-weight: 600; color: var(--tw-text-label); padding: 6px 0; }
+        .net-role-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: baseline; }
+        ul.net-notes { margin: 0 0 0 18px; font-size: 13px; color: var(--tw-text-label); line-height: 1.6; }
+    </style>
+</head>
+<body class="tw-tool">
+<script src="tw-nav.js"></script>
+<div class="tw-container">
+    <div class="tw-header">
+        <h1>Tribal Wars - Delivery Network</h1>
+    </div>
+
+    <div class="tw-section">
+        <h2>Proposed network</h2>
+        <div id="statsRow" class="tw-stats-row"></div>
+        <ul class="net-notes" id="notes"></ul>
+    </div>
+
+    <div class="tw-section tw-chart-section">
+        <h2>Map</h2>
+        <div class="net-controls">
+            <label>Mint
+                <select id="fMint">
+                    <option value="all">Both</option>
+                    <option value="N">North</option>
+                    <option value="S">South</option>
+                </select>
+            </label>
+            <label><input type="checkbox" id="fDirect" checked> Direct routes</label>
+            <label><input type="checkbox" id="fRelay" checked> Routes via stops</label>
+            <label><input type="checkbox" id="fManual" checked> Manual-pull villages</label>
+            <label><input type="checkbox" id="fLabels"> Label stops</label>
+            <label>Find <input type="text" id="fFind" placeholder="name or 443|388"></label>
+        </div>
+        <div class="net-canvas-wrap">
+            <canvas id="chart" width="900" height="1000"></canvas>
+            <div class="tw-tooltip" id="tooltip"></div>
+        </div>
+        <div class="tw-legend" id="legend"></div>
+        <div class="net-hint">Hover a village to see its path to the mint. Click to pin it. Scroll to zoom, drag to pan, double-click to reset.</div>
+        <div class="tw-info-box net-detail" id="detail">Hover or click a village for details.</div>
+    </div>
+
+    <div class="tw-section">
+        <h2>Tables</h2>
+        <details class="net-details" open>
+            <summary id="sumStops">Stops and what they forward</summary>
+            <div class="net-table-wrap"><table class="net-table" id="tblStops"></table></div>
+        </details>
+        <details class="net-details">
+            <summary id="sumManual">Villages with no route (manual pull)</summary>
+            <div class="net-table-wrap"><table class="net-table" id="tblManual"></table></div>
+        </details>
+        <details class="net-details">
+            <summary id="sumRoutes">All routes</summary>
+            <div class="net-table-wrap"><table class="net-table" id="tblRoutes"></table></div>
+        </details>
+    </div>
+</div>
+
+<script>
+// Network data, generated from the optimiser. role: direct | feeder | stop | manual
+const NET = {"generated":"2026-11-30","maxRoutes":250,"mints":[{"id":18889,"n":"* NORTH MINT 041 Noble","x":439,"y":377,"key":"N"},{"id":10002,"n":"* SOUTH MINT 228 Noble","x":446,"y":412,"key":"S"}],"villages":[{"id":14996,"n":"002 Noble","x":443,"y":388,"m":"N","role":"direct","d":11.7,"mer":411,"to":18889,"k":137,"w":45666,"c":45666,"i":45668,"hop":11.7},{"id":14423,"n":"028 Noble","x":442,"y":392,"m":"N","role":"direct","d":15.3,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.3},{"id":15246,"n":"029 Noble","x":444,"y":387,"m":"N","role":"direct","d":11.18,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.18},{"id":15475,"n":"030 Noble","x":445,"y":385,"m":"N","role":"direct","d":10.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.0},{"id":15766,"n":"031 Noble","x":441,"y":387,"m":"N","role":"direct","d":10.2,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.2},{"id":13622,"n":"034 Noble","x":444,"y":394,"m":"N","role":"feeder","d":17.72,"mer":235,"to":16933,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.93},{"id":14459,"n":"036 Noble","x":443,"y":390,"m":"N","role":"direct","d":13.6,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.6},{"id":14961,"n":"037 Noble","x":445,"y":386,"m":"N","role":"direct","d":10.82,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.82},{"id":15470,"n":"038 Noble","x":443,"y":389,"m":"N","role":"direct","d":12.65,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.65},{"id":15733,"n":"039 Noble","x":444,"y":388,"m":"N","role":"direct","d":12.08,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.08},{"id":16438,"n":"040 Noble","x":440,"y":388,"m":"N","role":"direct","d":11.05,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.05},{"id":13167,"n":"068 Noble","x":454,"y":392,"m":"N","role":"feeder","d":21.21,"mer":235,"to":16368,"k":78,"w":26000,"c":26000,"i":26000,"hop":16.28},{"id":13427,"n":"069 Noble","x":449,"y":393,"m":"N","role":"feeder","d":18.87,"mer":235,"to":17071,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.0},{"id":13877,"n":"071 Noble","x":452,"y":387,"m":"N","role":"feeder","d":16.4,"mer":235,"to":18626,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.81},{"id":14806,"n":"072 Noble","x":448,"y":388,"m":"N","role":"direct","d":14.21,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.21},{"id":14911,"n":"073 Noble","x":449,"y":389,"m":"N","role":"feeder","d":15.62,"mer":235,"to":18626,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":15593,"n":"074 Noble","x":449,"y":386,"m":"N","role":"direct","d":13.45,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.45},{"id":18095,"n":"075 Noble","x":437,"y":379,"m":"N","role":"stop","d":2.83,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":2.83},{"id":19419,"n":"076 Noble","x":436,"y":376,"m":"N","role":"manual","d":3.16,"mer":235,"to":null},{"id":12888,"n":"087 Noble","x":448,"y":393,"m":"N","role":"feeder","d":18.36,"mer":235,"to":17282,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.76},{"id":14795,"n":"088 Noble","x":448,"y":390,"m":"N","role":"feeder","d":15.81,"mer":235,"to":18626,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.0},{"id":15964,"n":"089 Noble","x":447,"y":380,"m":"N","role":"direct","d":8.54,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.54},{"id":16048,"n":"090 Noble","x":451,"y":383,"m":"N","role":"direct","d":13.42,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.42},{"id":18626,"n":"091 Noble","x":439,"y":378,"m":"N","role":"stop","d":1.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":1.0},{"id":20378,"n":"092 Noble","x":445,"y":367,"m":"N","role":"direct","d":11.66,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.66},{"id":12929,"n":"125 Noble","x":451,"y":391,"m":"N","role":"feeder","d":18.44,"mer":235,"to":17282,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":13157,"n":"127 Noble","x":448,"y":392,"m":"N","role":"feeder","d":17.49,"mer":235,"to":17071,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.6},{"id":13859,"n":"132 Noble","x":439,"y":394,"m":"N","role":"feeder","d":17.0,"mer":235,"to":18394,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.04},{"id":13883,"n":"133 Noble","x":449,"y":392,"m":"N","role":"feeder","d":18.03,"mer":235,"to":16368,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.04},{"id":13963,"n":"134 Noble","x":447,"y":390,"m":"N","role":"direct","d":15.26,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.26},{"id":13970,"n":"135 Noble","x":444,"y":393,"m":"N","role":"feeder","d":16.76,"mer":235,"to":18394,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.32},{"id":14387,"n":"140 Noble","x":447,"y":391,"m":"N","role":"feeder","d":16.12,"mer":235,"to":18626,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.26},{"id":14461,"n":"141 Noble","x":443,"y":393,"m":"N","role":"feeder","d":16.49,"mer":235,"to":16933,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.65},{"id":14837,"n":"142 Noble","x":439,"y":392,"m":"N","role":"direct","d":15.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.0},{"id":14902,"n":"143 Noble","x":439,"y":393,"m":"N","role":"feeder","d":16.0,"mer":235,"to":18626,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.0},{"id":15151,"n":"144 Noble","x":453,"y":383,"m":"N","role":"direct","d":15.23,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.23},{"id":15220,"n":"145 Noble","x":435,"y":390,"m":"N","role":"direct","d":13.6,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.6},{"id":15552,"n":"146 Noble","x":440,"y":392,"m":"N","role":"direct","d":15.03,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.03},{"id":15664,"n":"147 Noble","x":441,"y":388,"m":"N","role":"direct","d":11.18,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.18},{"id":16173,"n":"148 Noble","x":438,"y":387,"m":"N","role":"direct","d":10.05,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.05},{"id":16242,"n":"149 Noble","x":442,"y":388,"m":"N","role":"direct","d":11.4,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.4},{"id":16363,"n":"150 Noble","x":450,"y":380,"m":"N","role":"direct","d":11.4,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.4},{"id":16381,"n":"151 Noble","x":449,"y":380,"m":"N","role":"direct","d":10.44,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.44},{"id":16604,"n":"152 Noble","x":450,"y":383,"m":"N","role":"direct","d":12.53,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.53},{"id":16623,"n":"153 Noble","x":442,"y":383,"m":"N","role":"manual","d":6.71,"mer":235,"to":null},{"id":16863,"n":"154 Noble","x":445,"y":383,"m":"N","role":"direct","d":8.49,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.49},{"id":16933,"n":"155 Noble","x":439,"y":381,"m":"N","role":"stop","d":4.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.0},{"id":17071,"n":"156 Noble","x":440,"y":381,"m":"N","role":"stop","d":4.12,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.12},{"id":17148,"n":"157 Noble","x":448,"y":379,"m":"N","role":"direct","d":9.22,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.22},{"id":17282,"n":"158 Noble","x":441,"y":380,"m":"N","role":"stop","d":3.61,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":3.61},{"id":17616,"n":"159 Noble","x":437,"y":384,"m":"N","role":"manual","d":7.28,"mer":235,"to":null},{"id":17833,"n":"160 Noble","x":442,"y":382,"m":"N","role":"manual","d":5.83,"mer":235,"to":null},{"id":18017,"n":"161 Noble","x":451,"y":371,"m":"N","role":"direct","d":13.42,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.42},{"id":18022,"n":"162 Noble","x":437,"y":382,"m":"N","role":"manual","d":5.39,"mer":235,"to":null},{"id":18144,"n":"163 Noble","x":443,"y":374,"m":"N","role":"stop","d":5.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":5.0},{"id":18394,"n":"164 Noble","x":438,"y":380,"m":"N","role":"stop","d":3.16,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":3.16},{"id":18562,"n":"165 Noble","x":435,"y":383,"m":"N","role":"manual","d":7.21,"mer":235,"to":null},{"id":18972,"n":"166 Noble","x":438,"y":378,"m":"N","role":"stop","d":1.41,"mer":294,"to":18889,"k":98,"w":32666,"c":32666,"i":32668,"hop":1.41},{"id":19240,"n":"167 Noble","x":445,"y":368,"m":"N","role":"direct","d":10.82,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.82},{"id":19760,"n":"168 Noble","x":438,"y":375,"m":"N","role":"stop","d":2.24,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":2.24},{"id":20422,"n":"169 Noble","x":446,"y":368,"m":"N","role":"direct","d":11.4,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.4},{"id":20543,"n":"170 Noble","x":444,"y":368,"m":"N","role":"direct","d":10.3,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.3},{"id":16301,"n":"176 Noble","x":448,"y":380,"m":"N","role":"direct","d":9.49,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.49},{"id":16368,"n":"177 Noble","x":442,"y":381,"m":"N","role":"stop","d":5.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":5.0},{"id":17054,"n":"178 Noble","x":432,"y":390,"m":"N","role":"direct","d":14.76,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.76},{"id":17260,"n":"179 Noble","x":444,"y":376,"m":"N","role":"manual","d":5.1,"mer":235,"to":null},{"id":17953,"n":"180 Noble","x":453,"y":375,"m":"N","role":"direct","d":14.14,"mer":353,"to":18889,"k":117,"w":39000,"c":39000,"i":39000,"hop":14.14},{"id":20312,"n":"181 Noble","x":437,"y":368,"m":"N","role":"direct","d":9.22,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.22},{"id":21304,"n":"182 Noble","x":440,"y":369,"m":"N","role":"manual","d":8.06,"mer":235,"to":null},{"id":21320,"n":"183 Noble","x":441,"y":367,"m":"N","role":"direct","d":10.2,"mer":353,"to":18889,"k":117,"w":39000,"c":39000,"i":39000,"hop":10.2},{"id":21924,"n":"184 Noble","x":431,"y":371,"m":"N","role":"direct","d":10.0,"mer":353,"to":18889,"k":117,"w":39000,"c":39000,"i":39000,"hop":10.0},{"id":14440,"n":"190 Noble","x":450,"y":387,"m":"N","role":"direct","d":14.87,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":15825,"n":"209 Noble","x":456,"y":380,"m":"N","role":"feeder","d":17.26,"mer":235,"to":17737,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.0},{"id":16122,"n":"210 Noble","x":431,"y":387,"m":"N","role":"direct","d":12.81,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.81},{"id":16753,"n":"211 Noble","x":444,"y":379,"m":"N","role":"manual","d":5.39,"mer":235,"to":null},{"id":17372,"n":"212 Noble","x":431,"y":386,"m":"N","role":"direct","d":12.04,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.04},{"id":17737,"n":"213 Noble","x":443,"y":380,"m":"N","role":"stop","d":5.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":5.0},{"id":18318,"n":"214 Noble","x":432,"y":379,"m":"N","role":"manual","d":7.28,"mer":235,"to":null},{"id":18693,"n":"215 Noble","x":448,"y":375,"m":"N","role":"direct","d":9.22,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.22},{"id":18839,"n":"216 Noble","x":430,"y":383,"m":"N","role":"direct","d":10.82,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.82},{"id":19429,"n":"217 Noble","x":436,"y":379,"m":"N","role":"manual","d":3.61,"mer":235,"to":null},{"id":19946,"n":"218 Noble","x":450,"y":365,"m":"N","role":"feeder","d":16.28,"mer":235,"to":17655,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.89},{"id":20303,"n":"219 Noble","x":440,"y":371,"m":"N","role":"manual","d":6.08,"mer":235,"to":null},{"id":20736,"n":"220 Noble","x":439,"y":371,"m":"N","role":"manual","d":6.0,"mer":235,"to":null},{"id":21209,"n":"221 Noble","x":436,"y":372,"m":"N","role":"manual","d":5.83,"mer":235,"to":null},{"id":21568,"n":"222 Noble","x":447,"y":364,"m":"N","role":"direct","d":15.26,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.26},{"id":19481,"n":"223 Noble","x":430,"y":377,"m":"N","role":"direct","d":9.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.0},{"id":22053,"n":"224 Noble","x":429,"y":366,"m":"N","role":"direct","d":14.87,"mer":353,"to":18889,"k":117,"w":39000,"c":39000,"i":39000,"hop":14.87},{"id":22430,"n":"225 Noble","x":443,"y":361,"m":"N","role":"feeder","d":16.49,"mer":235,"to":19760,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":23017,"n":"226 Noble","x":440,"y":363,"m":"N","role":"direct","d":14.04,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.04},{"id":14780,"n":"244 Noble","x":432,"y":394,"m":"N","role":"feeder","d":18.38,"mer":235,"to":18394,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.23},{"id":15686,"n":"245 Noble","x":453,"y":380,"m":"N","role":"direct","d":14.32,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.32},{"id":16105,"n":"246 Noble","x":453,"y":382,"m":"N","role":"direct","d":14.87,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":16135,"n":"247 Noble","x":452,"y":380,"m":"N","role":"direct","d":13.34,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.34},{"id":16567,"n":"248 Noble","x":444,"y":383,"m":"N","role":"manual","d":7.81,"mer":235,"to":null},{"id":16787,"n":"249 Noble","x":447,"y":377,"m":"N","role":"manual","d":8.0,"mer":235,"to":null},{"id":16875,"n":"250 Noble","x":435,"y":384,"m":"N","role":"direct","d":8.06,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.06},{"id":16959,"n":"251 Noble","x":447,"y":376,"m":"N","role":"direct","d":8.06,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.06},{"id":16961,"n":"252 Noble","x":452,"y":379,"m":"N","role":"direct","d":13.15,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.15},{"id":17492,"n":"253 Noble","x":444,"y":380,"m":"N","role":"manual","d":5.83,"mer":235,"to":null},{"id":17531,"n":"254 Noble","x":451,"y":377,"m":"N","role":"direct","d":12.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.0},{"id":17617,"n":"255 Noble","x":433,"y":385,"m":"N","role":"direct","d":10.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.0},{"id":17655,"n":"256 Noble","x":443,"y":377,"m":"N","role":"stop","d":4.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.0},{"id":17677,"n":"257 Noble","x":435,"y":386,"m":"N","role":"direct","d":9.85,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.85},{"id":17739,"n":"258 Noble","x":437,"y":383,"m":"N","role":"manual","d":6.32,"mer":235,"to":null},{"id":17760,"n":"259 Noble","x":447,"y":374,"m":"N","role":"direct","d":8.54,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.54},{"id":18161,"n":"260 Noble","x":433,"y":378,"m":"N","role":"manual","d":6.08,"mer":235,"to":null},{"id":18314,"n":"261 Noble","x":451,"y":369,"m":"N","role":"direct","d":14.42,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.42},{"id":18393,"n":"262 Noble","x":437,"y":380,"m":"N","role":"manual","d":3.61,"mer":235,"to":null},{"id":18550,"n":"263 Noble","x":445,"y":373,"m":"N","role":"manual","d":7.21,"mer":235,"to":null},{"id":18606,"n":"264 Noble","x":436,"y":381,"m":"N","role":"stop","d":5.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":5.0},{"id":18608,"n":"265 Noble","x":433,"y":377,"m":"N","role":"manual","d":6.0,"mer":235,"to":null},{"id":18848,"n":"266 Noble","x":452,"y":371,"m":"N","role":"direct","d":14.32,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.32},{"id":19127,"n":"267 Noble","x":445,"y":372,"m":"N","role":"manual","d":7.81,"mer":235,"to":null},{"id":19592,"n":"268 Noble","x":444,"y":370,"m":"N","role":"direct","d":8.6,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.6},{"id":19943,"n":"269 Noble","x":448,"y":370,"m":"N","role":"direct","d":11.4,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.4},{"id":19963,"n":"270 Noble","x":434,"y":378,"m":"N","role":"manual","d":5.1,"mer":235,"to":null},{"id":20560,"n":"271 Noble","x":432,"y":376,"m":"N","role":"manual","d":7.07,"mer":235,"to":null},{"id":20579,"n":"272 Noble","x":435,"y":373,"m":"N","role":"manual","d":5.66,"mer":235,"to":null},{"id":20797,"n":"273 Noble","x":428,"y":372,"m":"N","role":"direct","d":12.08,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.08},{"id":21303,"n":"274 Noble","x":431,"y":369,"m":"N","role":"direct","d":11.31,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.31},{"id":21805,"n":"275 Noble","x":432,"y":371,"m":"N","role":"direct","d":9.22,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.22},{"id":22015,"n":"276 Noble","x":432,"y":372,"m":"N","role":"direct","d":8.6,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.6},{"id":22075,"n":"277 Noble","x":445,"y":364,"m":"N","role":"direct","d":14.32,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.32},{"id":22278,"n":"278 Noble","x":430,"y":370,"m":"N","role":"direct","d":11.4,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.4},{"id":16427,"n":"280 Noble","x":436,"y":384,"m":"N","role":"manual","d":7.62,"mer":235,"to":null},{"id":17712,"n":"281 Noble","x":428,"y":385,"m":"N","role":"direct","d":13.6,"mer":353,"to":18889,"k":117,"w":39000,"c":39000,"i":39000,"hop":13.6},{"id":17749,"n":"282 Noble","x":429,"y":385,"m":"N","role":"direct","d":12.81,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.81},{"id":17834,"n":"283 Noble","x":452,"y":373,"m":"N","role":"direct","d":13.6,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.6},{"id":18538,"n":"284 Noble","x":451,"y":373,"m":"N","role":"direct","d":12.65,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.65},{"id":18616,"n":"285 Noble","x":452,"y":370,"m":"N","role":"direct","d":14.76,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.76},{"id":20726,"n":"286 Noble","x":453,"y":360,"m":"N","role":"feeder","d":22.02,"mer":235,"to":18144,"k":78,"w":26000,"c":26000,"i":26000,"hop":17.2},{"id":23108,"n":"287 Noble","x":449,"y":358,"m":"N","role":"feeder","d":21.47,"mer":235,"to":18144,"k":78,"w":26000,"c":26000,"i":26000,"hop":17.09},{"id":15093,"n":"288 Noble","x":432,"y":392,"m":"N","role":"feeder","d":16.55,"mer":235,"to":18095,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.93},{"id":15715,"n":"289 Noble","x":433,"y":392,"m":"N","role":"feeder","d":16.16,"mer":235,"to":18972,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":16255,"n":"290 Noble","x":432,"y":393,"m":"N","role":"feeder","d":17.46,"mer":235,"to":18095,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":16868,"n":"291 Noble","x":436,"y":382,"m":"N","role":"manual","d":5.83,"mer":235,"to":null},{"id":16975,"n":"292 Noble","x":431,"y":391,"m":"N","role":"feeder","d":16.12,"mer":235,"to":18095,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.42},{"id":17092,"n":"293 Noble","x":454,"y":374,"m":"N","role":"direct","d":15.3,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.3},{"id":17136,"n":"294 Noble","x":436,"y":386,"m":"N","role":"direct","d":9.49,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.49},{"id":17391,"n":"295 Noble","x":449,"y":378,"m":"N","role":"direct","d":10.05,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.05},{"id":17461,"n":"296 Noble","x":428,"y":392,"m":"N","role":"feeder","d":18.6,"mer":235,"to":18606,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.6},{"id":17533,"n":"297 Noble","x":430,"y":387,"m":"N","role":"direct","d":13.45,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.45},{"id":17700,"n":"298 Noble","x":454,"y":373,"m":"N","role":"feeder","d":15.52,"mer":235,"to":17655,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.7},{"id":17826,"n":"299 Noble","x":436,"y":378,"m":"N","role":"manual","d":3.16,"mer":235,"to":null},{"id":17836,"n":"300 Noble","x":454,"y":375,"m":"N","role":"direct","d":15.13,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.13},{"id":17868,"n":"301 Noble","x":431,"y":388,"m":"N","role":"direct","d":13.6,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.6},{"id":18390,"n":"302 Noble","x":435,"y":382,"m":"N","role":"manual","d":6.4,"mer":235,"to":null},{"id":18457,"n":"303 Noble","x":450,"y":375,"m":"N","role":"direct","d":11.18,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.18},{"id":18705,"n":"304 Noble","x":450,"y":371,"m":"N","role":"direct","d":12.53,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.53},{"id":19497,"n":"305 Noble","x":451,"y":372,"m":"N","role":"direct","d":13.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.0},{"id":20455,"n":"306 Noble","x":447,"y":365,"m":"N","role":"direct","d":14.42,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.42},{"id":20643,"n":"307 Noble","x":436,"y":375,"m":"N","role":"manual","d":3.61,"mer":235,"to":null},{"id":20827,"n":"308 Noble","x":445,"y":369,"m":"N","role":"direct","d":10.0,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.0},{"id":21051,"n":"309 Noble","x":443,"y":366,"m":"N","role":"direct","d":11.7,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.7},{"id":21150,"n":"310 Noble","x":443,"y":368,"m":"N","role":"direct","d":9.85,"mer":235,"to":18889,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.85},{"id":17023,"n":"311 Noble","x":431,"y":389,"m":"N","role":"direct","d":14.42,"mer":353,"to":18889,"k":117,"w":39000,"c":39000,"i":39000,"hop":14.42},{"id":20252,"n":"312 Noble","x":434,"y":377,"m":"N","role":"manual","d":5.0,"mer":235,"to":null},{"id":6940,"n":"001 Noble","x":457,"y":423,"m":"S","role":"feeder","d":15.56,"mer":411,"to":9550,"k":136,"w":45333,"c":45333,"i":45334,"hop":12.04},{"id":13142,"n":"003 Noble","x":449,"y":396,"m":"S","role":"feeder","d":16.28,"mer":411,"to":10176,"k":137,"w":45666,"c":45666,"i":45668,"hop":12.37},{"id":13438,"n":"004 Noble","x":444,"y":395,"m":"S","role":"feeder","d":17.12,"mer":411,"to":10336,"k":137,"w":45666,"c":45666,"i":45668,"hop":13.0},{"id":8943,"n":"005 Noble","x":452,"y":412,"m":"S","role":"manual","d":6.0,"mer":235,"to":null},{"id":6649,"n":"006 Noble","x":455,"y":427,"m":"S","role":"feeder","d":17.49,"mer":235,"to":9400,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.42},{"id":3143,"n":"007 Noble","x":453,"y":425,"m":"S","role":"direct","d":14.76,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.76},{"id":4207,"n":"008 Noble","x":456,"y":426,"m":"S","role":"feeder","d":17.2,"mer":294,"to":9629,"k":98,"w":32666,"c":32666,"i":32668,"hop":15.0},{"id":9306,"n":"009 Noble","x":453,"y":410,"m":"S","role":"manual","d":7.28,"mer":235,"to":null},{"id":6463,"n":"010 Noble","x":458,"y":427,"m":"S","role":"feeder","d":19.21,"mer":235,"to":8680,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.0},{"id":6660,"n":"011 Noble","x":458,"y":426,"m":"S","role":"feeder","d":18.44,"mer":235,"to":9626,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.26},{"id":6834,"n":"012 Noble","x":457,"y":426,"m":"S","role":"feeder","d":17.8,"mer":235,"to":9550,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.42},{"id":6979,"n":"013 Noble","x":452,"y":427,"m":"S","role":"feeder","d":16.16,"mer":235,"to":9400,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.0},{"id":7055,"n":"014 Noble","x":453,"y":426,"m":"S","role":"feeder","d":15.65,"mer":235,"to":9629,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.42},{"id":7204,"n":"015 Noble","x":456,"y":425,"m":"S","role":"feeder","d":16.4,"mer":235,"to":9626,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.42},{"id":7402,"n":"016 Noble","x":455,"y":425,"m":"S","role":"feeder","d":15.81,"mer":235,"to":8680,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.66},{"id":7516,"n":"017 Noble","x":455,"y":421,"m":"S","role":"direct","d":12.73,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.73},{"id":8629,"n":"018 Noble","x":452,"y":414,"m":"S","role":"manual","d":6.32,"mer":235,"to":null},{"id":8680,"n":"019 Noble","x":449,"y":415,"m":"S","role":"stop","d":4.24,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.24},{"id":9505,"n":"020 Noble","x":448,"y":412,"m":"S","role":"stop","d":2.0,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":2.0},{"id":9600,"n":"021 Noble","x":452,"y":413,"m":"S","role":"manual","d":6.08,"mer":235,"to":null},{"id":9626,"n":"022 Noble","x":450,"y":413,"m":"S","role":"stop","d":4.12,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.12},{"id":9652,"n":"023 Noble","x":454,"y":407,"m":"S","role":"direct","d":9.43,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.43},{"id":9699,"n":"024 Noble","x":453,"y":408,"m":"S","role":"direct","d":8.06,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.06},{"id":9958,"n":"025 Noble","x":450,"y":410,"m":"S","role":"stop","d":4.47,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.47},{"id":9965,"n":"026 Noble","x":451,"y":408,"m":"S","role":"manual","d":6.4,"mer":235,"to":null},{"id":10409,"n":"027 Noble","x":452,"y":407,"m":"S","role":"manual","d":7.81,"mer":235,"to":null},{"id":9662,"n":"032 Noble","x":450,"y":411,"m":"S","role":"stop","d":4.12,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.12},{"id":10411,"n":"033 Noble","x":447,"y":408,"m":"S","role":"stop","d":4.12,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.12},{"id":13916,"n":"035 Noble","x":441,"y":395,"m":"S","role":"feeder","d":17.72,"mer":235,"to":10679,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.14},{"id":7710,"n":"042 Noble","x":453,"y":420,"m":"S","role":"direct","d":10.63,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.63},{"id":8053,"n":"043 Noble","x":451,"y":419,"m":"S","role":"direct","d":8.6,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.6},{"id":8343,"n":"044 Noble","x":451,"y":420,"m":"S","role":"direct","d":9.43,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.43},{"id":8386,"n":"045 Noble","x":449,"y":417,"m":"S","role":"manual","d":5.83,"mer":235,"to":null},{"id":8424,"n":"046 Noble","x":448,"y":417,"m":"S","role":"manual","d":5.39,"mer":235,"to":null},{"id":8790,"n":"047 Noble","x":455,"y":414,"m":"S","role":"direct","d":9.22,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.22},{"id":9199,"n":"048 Noble","x":447,"y":417,"m":"S","role":"manual","d":5.1,"mer":235,"to":null},{"id":9290,"n":"049 Noble","x":449,"y":416,"m":"S","role":"stop","d":5.0,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":5.0},{"id":9400,"n":"050 Noble","x":447,"y":415,"m":"S","role":"stop","d":3.16,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":3.16},{"id":9550,"n":"051 Noble","x":449,"y":414,"m":"S","role":"stop","d":3.61,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":3.61},{"id":9629,"n":"052 Noble","x":447,"y":414,"m":"S","role":"stop","d":2.24,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":2.24},{"id":9804,"n":"053 Noble","x":449,"y":409,"m":"S","role":"stop","d":4.24,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.24},{"id":9834,"n":"054 Noble","x":443,"y":417,"m":"S","role":"manual","d":5.83,"mer":235,"to":null},{"id":9950,"n":"055 Noble","x":454,"y":405,"m":"S","role":"direct","d":10.63,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.63},{"id":10001,"n":"056 Noble","x":444,"y":413,"m":"S","role":"manual","d":2.24,"mer":235,"to":null},{"id":10111,"n":"057 Noble","x":445,"y":408,"m":"S","role":"stop","d":4.12,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.12},{"id":10221,"n":"058 Noble","x":443,"y":412,"m":"S","role":"manual","d":3.0,"mer":235,"to":null},{"id":10327,"n":"059 Noble","x":448,"y":406,"m":"S","role":"manual","d":6.32,"mer":235,"to":null},{"id":10336,"n":"060 Noble","x":444,"y":408,"m":"S","role":"stop","d":4.47,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.47},{"id":10664,"n":"061 Noble","x":452,"y":403,"m":"S","role":"direct","d":10.82,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.82},{"id":10679,"n":"062 Noble","x":443,"y":409,"m":"S","role":"stop","d":4.24,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.24},{"id":10729,"n":"063 Noble","x":443,"y":411,"m":"S","role":"stop","d":3.16,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":3.16},{"id":11024,"n":"064 Noble","x":454,"y":402,"m":"S","role":"direct","d":12.81,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.81},{"id":11931,"n":"065 Noble","x":448,"y":400,"m":"S","role":"direct","d":12.17,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.17},{"id":12317,"n":"066 Noble","x":447,"y":397,"m":"S","role":"direct","d":15.03,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.03},{"id":12983,"n":"067 Noble","x":449,"y":395,"m":"S","role":"feeder","d":17.26,"mer":235,"to":10111,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.6},{"id":13682,"n":"070 Noble","x":441,"y":396,"m":"S","role":"feeder","d":16.76,"mer":235,"to":10729,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.13},{"id":8585,"n":"077 Noble","x":455,"y":415,"m":"S","role":"direct","d":9.49,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.49},{"id":10087,"n":"078 Noble","x":446,"y":411,"m":"S","role":"stop","d":1.0,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":1.0},{"id":10496,"n":"079 Noble","x":452,"y":404,"m":"S","role":"direct","d":10.0,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.0},{"id":10837,"n":"080 Noble","x":449,"y":403,"m":"S","role":"direct","d":9.49,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.49},{"id":10849,"n":"081 Noble","x":451,"y":403,"m":"S","role":"direct","d":10.3,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.3},{"id":10880,"n":"082 Noble","x":451,"y":404,"m":"S","role":"direct","d":9.43,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.43},{"id":11028,"n":"083 Noble","x":455,"y":403,"m":"S","role":"direct","d":12.73,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.73},{"id":11634,"n":"084 Noble","x":444,"y":402,"m":"S","role":"direct","d":10.2,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.2},{"id":11767,"n":"085 Noble","x":453,"y":396,"m":"S","role":"feeder","d":17.46,"mer":235,"to":9958,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.32},{"id":12615,"n":"086 Noble","x":449,"y":397,"m":"S","role":"direct","d":15.3,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.3},{"id":7505,"n":"093 Noble","x":456,"y":418,"m":"S","role":"direct","d":11.66,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.66},{"id":7705,"n":"094 Noble","x":456,"y":420,"m":"S","role":"direct","d":12.81,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.81},{"id":7915,"n":"095 Noble","x":451,"y":423,"m":"S","role":"direct","d":12.08,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.08},{"id":10012,"n":"096 Noble","x":457,"y":405,"m":"S","role":"direct","d":13.04,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.04},{"id":10176,"n":"097 Noble","x":446,"y":408,"m":"S","role":"stop","d":4.0,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":4.0},{"id":10295,"n":"098 Noble","x":451,"y":405,"m":"S","role":"direct","d":8.6,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.6},{"id":10649,"n":"099 Noble","x":457,"y":404,"m":"S","role":"direct","d":13.6,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.6},{"id":10759,"n":"100 Noble","x":443,"y":406,"m":"S","role":"manual","d":6.71,"mer":235,"to":null},{"id":10961,"n":"101 Noble","x":443,"y":407,"m":"S","role":"manual","d":5.83,"mer":235,"to":null},{"id":10964,"n":"102 Noble","x":457,"y":403,"m":"S","role":"direct","d":14.21,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.21},{"id":10977,"n":"103 Noble","x":456,"y":400,"m":"S","role":"feeder","d":15.62,"mer":235,"to":10087,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":11002,"n":"104 Noble","x":442,"y":408,"m":"S","role":"manual","d":5.66,"mer":235,"to":null},{"id":11204,"n":"105 Noble","x":452,"y":401,"m":"S","role":"direct","d":12.53,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.53},{"id":11258,"n":"106 Noble","x":450,"y":405,"m":"S","role":"direct","d":8.06,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.06},{"id":11521,"n":"107 Noble","x":448,"y":404,"m":"S","role":"direct","d":8.25,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.25},{"id":11571,"n":"108 Noble","x":445,"y":404,"m":"S","role":"direct","d":8.06,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.06},{"id":11590,"n":"109 Noble","x":442,"y":404,"m":"S","role":"direct","d":8.94,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.94},{"id":11681,"n":"110 Noble","x":447,"y":404,"m":"S","role":"direct","d":8.06,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.06},{"id":11693,"n":"111 Noble","x":455,"y":398,"m":"S","role":"feeder","d":16.64,"mer":235,"to":9662,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.93},{"id":11708,"n":"112 Noble","x":441,"y":404,"m":"S","role":"direct","d":9.43,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.43},{"id":11766,"n":"113 Noble","x":454,"y":396,"m":"S","role":"feeder","d":17.89,"mer":235,"to":9804,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.93},{"id":12001,"n":"114 Noble","x":439,"y":403,"m":"S","role":"direct","d":11.4,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.4},{"id":12124,"n":"115 Noble","x":440,"y":401,"m":"S","role":"direct","d":12.53,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.53},{"id":12283,"n":"116 Noble","x":454,"y":399,"m":"S","role":"direct","d":15.26,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.26},{"id":12349,"n":"117 Noble","x":452,"y":395,"m":"S","role":"feeder","d":18.03,"mer":235,"to":10411,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.93},{"id":12415,"n":"118 Noble","x":454,"y":397,"m":"S","role":"feeder","d":17.0,"mer":235,"to":9804,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.0},{"id":12458,"n":"119 Noble","x":447,"y":400,"m":"S","role":"direct","d":12.04,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.04},{"id":12522,"n":"120 Noble","x":452,"y":397,"m":"S","role":"feeder","d":16.16,"mer":235,"to":10087,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.23},{"id":12601,"n":"121 Noble","x":442,"y":400,"m":"S","role":"direct","d":12.65,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.65},{"id":12773,"n":"122 Noble","x":442,"y":398,"m":"S","role":"direct","d":14.56,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.56},{"id":12813,"n":"123 Noble","x":443,"y":401,"m":"S","role":"direct","d":11.4,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.4},{"id":12920,"n":"124 Noble","x":443,"y":400,"m":"S","role":"direct","d":12.37,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":12.37},{"id":13087,"n":"126 Noble","x":439,"y":399,"m":"S","role":"direct","d":14.76,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.76},{"id":13246,"n":"128 Noble","x":442,"y":401,"m":"S","role":"direct","d":11.7,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.7},{"id":13335,"n":"129 Noble","x":446,"y":398,"m":"S","role":"direct","d":14.0,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.0},{"id":13539,"n":"130 Noble","x":452,"y":394,"m":"S","role":"feeder","d":18.97,"mer":235,"to":10411,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":13598,"n":"131 Noble","x":441,"y":400,"m":"S","role":"direct","d":13.0,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.0},{"id":14026,"n":"136 Noble","x":444,"y":396,"m":"S","role":"feeder","d":16.12,"mer":235,"to":10087,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.13},{"id":14227,"n":"137 Noble","x":437,"y":396,"m":"S","role":"feeder","d":18.36,"mer":235,"to":10679,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.32},{"id":14298,"n":"138 Noble","x":445,"y":395,"m":"S","role":"feeder","d":17.03,"mer":235,"to":10111,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.0},{"id":14309,"n":"139 Noble","x":436,"y":399,"m":"S","role":"feeder","d":16.4,"mer":235,"to":10729,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.89},{"id":11143,"n":"171 Noble","x":441,"y":406,"m":"S","role":"manual","d":7.81,"mer":235,"to":null},{"id":11312,"n":"172 Noble","x":448,"y":403,"m":"S","role":"direct","d":9.22,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.22},{"id":12762,"n":"173 Noble","x":443,"y":398,"m":"S","role":"direct","d":14.32,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.32},{"id":13088,"n":"174 Noble","x":445,"y":397,"m":"S","role":"direct","d":15.03,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.03},{"id":14183,"n":"175 Noble","x":439,"y":398,"m":"S","role":"feeder","d":15.65,"mer":235,"to":10087,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.76},{"id":1865,"n":"185 Noble","x":455,"y":426,"m":"S","role":"feeder","d":16.64,"mer":294,"to":9629,"k":98,"w":32666,"c":32666,"i":32668,"hop":14.42},{"id":9881,"n":"186 Noble","x":452,"y":411,"m":"S","role":"manual","d":6.08,"mer":294,"to":null},{"id":8591,"n":"187 Noble","x":453,"y":416,"m":"S","role":"direct","d":8.06,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.06},{"id":4662,"n":"188 Noble","x":455,"y":428,"m":"S","role":"feeder","d":18.36,"mer":235,"to":9400,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.26},{"id":6713,"n":"189 Noble","x":459,"y":428,"m":"S","role":"feeder","d":20.62,"mer":235,"to":9290,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.62},{"id":8724,"n":"191 Noble","x":453,"y":412,"m":"S","role":"manual","d":7.0,"mer":235,"to":null},{"id":9284,"n":"192 Noble","x":444,"y":414,"m":"S","role":"manual","d":2.83,"mer":235,"to":null},{"id":10662,"n":"193 Noble","x":453,"y":403,"m":"S","role":"direct","d":11.4,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.4},{"id":9137,"n":"194 Noble","x":451,"y":412,"m":"S","role":"manual","d":5.0,"mer":235,"to":null},{"id":8045,"n":"195 Noble","x":446,"y":422,"m":"S","role":"direct","d":10.0,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.0},{"id":8089,"n":"196 Noble","x":444,"y":422,"m":"S","role":"direct","d":10.2,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.2},{"id":8140,"n":"197 Noble","x":457,"y":414,"m":"S","role":"direct","d":11.18,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":11.18},{"id":8572,"n":"198 Noble","x":446,"y":418,"m":"S","role":"manual","d":6.0,"mer":235,"to":null},{"id":9010,"n":"199 Noble","x":459,"y":410,"m":"S","role":"direct","d":13.15,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.15},{"id":9289,"n":"200 Noble","x":461,"y":409,"m":"S","role":"direct","d":15.3,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.3},{"id":9477,"n":"201 Noble","x":439,"y":418,"m":"S","role":"direct","d":9.22,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.22},{"id":10082,"n":"202 Noble","x":440,"y":413,"m":"S","role":"manual","d":6.08,"mer":235,"to":null},{"id":10086,"n":"203 Noble","x":439,"y":417,"m":"S","role":"direct","d":8.6,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.6},{"id":10143,"n":"204 Noble","x":438,"y":416,"m":"S","role":"direct","d":8.94,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.94},{"id":10350,"n":"205 Noble","x":439,"y":416,"m":"S","role":"direct","d":8.06,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":8.06},{"id":10610,"n":"206 Noble","x":439,"y":411,"m":"S","role":"manual","d":7.07,"mer":235,"to":null},{"id":11717,"n":"207 Noble","x":442,"y":406,"m":"S","role":"manual","d":7.21,"mer":235,"to":null},{"id":13014,"n":"208 Noble","x":443,"y":397,"m":"S","role":"direct","d":15.3,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.3},{"id":6758,"n":"227 Noble","x":457,"y":425,"m":"S","role":"feeder","d":17.03,"mer":235,"to":9629,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":7688,"n":"229 Noble","x":449,"y":421,"m":"S","role":"direct","d":9.49,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.49},{"id":9381,"n":"230 Noble","x":462,"y":406,"m":"S","role":"feeder","d":17.09,"mer":235,"to":9505,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.23},{"id":9432,"n":"231 Noble","x":460,"y":409,"m":"S","role":"direct","d":14.32,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.32},{"id":9489,"n":"232 Noble","x":462,"y":405,"m":"S","role":"feeder","d":17.46,"mer":235,"to":9662,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.42},{"id":9524,"n":"233 Noble","x":462,"y":408,"m":"S","role":"feeder","d":16.49,"mer":235,"to":9505,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.56},{"id":9783,"n":"234 Noble","x":459,"y":407,"m":"S","role":"direct","d":13.93,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.93},{"id":9812,"n":"235 Noble","x":441,"y":413,"m":"S","role":"manual","d":5.1,"mer":235,"to":null},{"id":9823,"n":"236 Noble","x":461,"y":407,"m":"S","role":"feeder","d":15.81,"mer":235,"to":9505,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.93},{"id":10077,"n":"237 Noble","x":442,"y":411,"m":"S","role":"manual","d":4.12,"mer":235,"to":null},{"id":10091,"n":"238 Noble","x":460,"y":405,"m":"S","role":"feeder","d":15.65,"mer":235,"to":9505,"k":78,"w":26000,"c":26000,"i":26000,"hop":13.89},{"id":10192,"n":"239 Noble","x":438,"y":418,"m":"S","role":"direct","d":10.0,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":10.0},{"id":10376,"n":"240 Noble","x":439,"y":413,"m":"S","role":"manual","d":7.07,"mer":235,"to":null},{"id":10420,"n":"241 Noble","x":461,"y":400,"m":"S","role":"feeder","d":19.21,"mer":235,"to":9958,"k":78,"w":26000,"c":26000,"i":26000,"hop":14.87},{"id":10911,"n":"242 Noble","x":440,"y":412,"m":"S","role":"manual","d":6.0,"mer":235,"to":null},{"id":11033,"n":"243 Noble","x":458,"y":402,"m":"S","role":"feeder","d":15.62,"mer":235,"to":10087,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.0},{"id":10265,"n":"279 Noble","x":460,"y":403,"m":"S","role":"feeder","d":16.64,"mer":235,"to":9505,"k":78,"w":26000,"c":26000,"i":26000,"hop":15.0},{"id":9693,"n":"313 Noble","x":455,"y":408,"m":"S","role":"direct","d":9.85,"mer":235,"to":10002,"k":78,"w":26000,"c":26000,"i":26000,"hop":9.85}],"sim":{"noSleep":98.5,"sleep":99.5},"notes":["Assumes every village is at market 25 and warehouse 30, 3 minutes per field, and 300% of resource packs used evenly over 24 hours.","Every village that receives a route has its own route onward, so nothing arrives automatically and then sits.","The 61 villages with no route are the ones closest to their mint that are not stops (all within 8.1 fields).","Only villages 15.5 fields or more from their mint send to a stop. All 30 stops are within 5.0 fields of a mint.","Simulated delivery within 24 hours: 98.5% with manual pulls around the clock, 99.5% with an 8 hour sleep."]};
+
+const ROLE_LABEL = {
+    mint: 'Mint',
+    stop: 'Stop (receives and forwards)',
+    feeder: 'Sends to a stop',
+    direct: 'Sends direct to the mint',
+    manual: 'No route (manual pull)',
+};
+const ROLE_VAR = { mint: '--net-mint', stop: '--net-stop', feeder: '--net-feeder', direct: '--net-direct', manual: '--net-manual' };
+
+const byId = new Map();
+for (const m of NET.mints) byId.set(m.id, Object.assign({ role: 'mint', isMint: true }, m));
+for (const v of NET.villages) byId.set(v.id, v);
+const feedersOf = new Map();
+for (const v of NET.villages) {
+    if (v.to != null) {
+        if (!feedersOf.has(v.to)) feedersOf.set(v.to, []);
+        feedersOf.get(v.to).push(v);
+    }
+}
+const allNodes = [...byId.values()];
+const fmt = (n) => n.toLocaleString('en-GB');
+const coord = (v) => v.x + '|' + v.y;
+
+// Path from a village to its mint, following routes
+function pathOf(v) {
+    const path = [v];
+    let cur = v, guard = 0;
+    while (cur && cur.to != null && guard++ < 20) {
+        cur = byId.get(cur.to);
+        path.push(cur);
+    }
+    return path;
+}
+// Every village whose resources pass through v
+function upstreamOf(v) {
+    const out = [], stack = [...(feedersOf.get(v.id) || [])];
+    while (stack.length) {
+        const f = stack.pop();
+        if (f.isMint) continue;
+        out.push(f);
+        for (const g of (feedersOf.get(f.id) || [])) stack.push(g);
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- state
+let zoomLevel = 1, panX = 0, panY = 0;
+let hoverId = null, pinnedId = null;
+const filters = { mint: 'all', direct: true, relay: true, manual: true, labels: false, find: '' };
+
+function visible(v) {
+    if (v.isMint) return filters.mint === 'all' || filters.mint === v.key;
+    if (filters.mint !== 'all' && v.m !== filters.mint) return false;
+    if (v.role === 'manual' && !filters.manual) return false;
+    return true;
+}
+function matchesFind(v) {
+    const q = filters.find.trim().toLowerCase();
+    if (!q) return false;
+    return v.n.toLowerCase().includes(q) || coord(v).includes(q);
+}
+
+function getThemeColors() {
+    const style = getComputedStyle(document.documentElement);
+    const g = (n) => style.getPropertyValue(n).trim();
+    return {
+        canvasBg: g('--tw-bg-canvas'), gridLine: g('--tw-grid-line'), axisLabel: g('--tw-axis-label'),
+        text: g('--tw-text'), textLabel: g('--tw-text-label'), starStroke: g('--tw-star-stroke'), starLabel: g('--tw-star-label'),
+        villageStroke: g('--tw-village-stroke'), highlight: g('--tw-highlight'),
+        direct: g('--net-direct'), feeder: g('--net-feeder'), stop: g('--net-stop'), manual: g('--net-manual'), mint: g('--net-mint'),
+    };
+}
+
+function niceStep(range) {
+    const rough = range / 8;
+    const mag = Math.pow(10, Math.floor(Math.log10(rough)));
+    const norm = rough / mag;
+    if (norm < 1.5) return mag;
+    if (norm < 3.5) return 2 * mag;
+    if (norm < 7.5) return 5 * mag;
+    return 10 * mag;
+}
+
+function drawStar(ctx, cx, cy, r, fill, stroke) {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+        const rad = i % 2 === 0 ? r : r * 0.45;
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        ctx.lineTo(cx + rad * Math.cos(a), cy + rad * Math.sin(a));
+    }
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+    ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke();
+}
+function drawDiamond(ctx, cx, cy, r, fill, stroke) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r); ctx.lineTo(cx + r, cy); ctx.lineTo(cx, cy + r); ctx.lineTo(cx - r, cy);
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+    ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke();
+}
+function drawArrow(ctx, x1, y1, x2, y2, pos, size, color) {
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const px = x1 + (x2 - x1) * pos, py = y1 + (y2 - y1) * pos;
+    ctx.beginPath();
+    ctx.moveTo(px + size * Math.cos(ang), py + size * Math.sin(ang));
+    ctx.lineTo(px + size * Math.cos(ang + 2.5), py + size * Math.sin(ang + 2.5));
+    ctx.lineTo(px + size * Math.cos(ang - 2.5), py + size * Math.sin(ang - 2.5));
+    ctx.closePath();
+    ctx.fillStyle = color; ctx.fill();
+}
+
+function drawChart() {
+    const canvas = document.getElementById('chart');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const margin = { top: 20, right: 20, bottom: 36, left: 46 };
+    const plotW = W - margin.left - margin.right;
+    const plotH = H - margin.top - margin.bottom;
+    const colors = getThemeColors();
+
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = colors.canvasBg;
+    ctx.fillRect(0, 0, W, H);
+
+    const nodes = allNodes.filter(visible);
+    const src = nodes.length ? nodes : allNodes;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const v of src) { minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x); minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y); }
+    const padX = Math.max((maxX - minX) * 0.05, 2), padY = Math.max((maxY - minY) * 0.05, 2);
+    const baseCenterX = (minX + maxX) / 2, baseCenterY = (minY + maxY) / 2;
+    const baseRangeX = (maxX - minX + 2 * padX) || 1, baseRangeY = (maxY - minY + 2 * padY) || 1;
+    const baseScale = Math.min(plotW / baseRangeX, plotH / baseRangeY);
+    const scale = baseScale * zoomLevel;
+    const rangeX = plotW / scale, rangeY = plotH / scale;
+    const dataMinX = baseCenterX + panX - rangeX / 2, dataMaxX = dataMinX + rangeX;
+    const dataMinY = baseCenterY + panY - rangeY / 2, dataMaxY = dataMinY + rangeY;
+    const toCanvas = (gx, gy) => ({ cx: margin.left + (gx - dataMinX) * scale, cy: margin.top + (gy - dataMinY) * scale }); // Y increases southward, as in game
+    canvas._transform = { toCanvas, scale };
+
+    // Grid
+    ctx.save();
+    ctx.beginPath(); ctx.rect(margin.left, margin.top, plotW, plotH); ctx.clip();
+    ctx.strokeStyle = colors.gridLine; ctx.lineWidth = 0.5;
+    const step = niceStep(Math.max(rangeX, rangeY));
+    for (let gx = Math.ceil(dataMinX / step) * step; gx <= dataMaxX; gx += step) {
+        const { cx } = toCanvas(gx, 0); ctx.beginPath(); ctx.moveTo(cx, margin.top); ctx.lineTo(cx, H - margin.bottom); ctx.stroke();
+    }
+    for (let gy = Math.ceil(dataMinY / step) * step; gy <= dataMaxY; gy += step) {
+        const { cy } = toCanvas(0, gy); ctx.beginPath(); ctx.moveTo(margin.left, cy); ctx.lineTo(W - margin.right, cy); ctx.stroke();
+    }
+    ctx.restore();
+    ctx.font = '11px monospace'; ctx.fillStyle = colors.axisLabel; ctx.textAlign = 'center';
+    for (let gx = Math.ceil(dataMinX / step) * step; gx <= dataMaxX; gx += step) ctx.fillText(String(gx), toCanvas(gx, 0).cx, H - margin.bottom + 16);
+    ctx.textAlign = 'right';
+    for (let gy = Math.ceil(dataMinY / step) * step; gy <= dataMaxY; gy += step) ctx.fillText(String(gy), margin.left - 6, toCanvas(0, gy).cy + 4);
+    ctx.textAlign = 'left';
+
+    // Focus set: the hovered or pinned village, its path to the mint and everything feeding it
+    const focusV = byId.get(hoverId != null ? hoverId : pinnedId);
+    let focusNodes = null, focusEdges = null;
+    if (focusV) {
+        focusNodes = new Set(); focusEdges = new Set();
+        const path = pathOf(focusV);
+        path.forEach((p) => focusNodes.add(p.id));
+        for (let i = 0; i + 1 < path.length; i++) focusEdges.add(path[i].id);
+        for (const u of upstreamOf(focusV)) { focusNodes.add(u.id); focusEdges.add(u.id); }
+    }
+    const dim = (id) => focusNodes && !focusNodes.has(id);
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(margin.left, margin.top, plotW, plotH); ctx.clip();
+
+    // Routes: direct first (thin and faint), then routes that touch a stop
+    const edges = NET.villages.filter((v) => v.to != null && visible(v));
+    const drawEdge = (v, pass) => {
+        const t = byId.get(v.to);
+        const isRelay = v.role === 'feeder' || v.role === 'stop';
+        if ((pass === 'direct') === isRelay) return;
+        if (isRelay ? !filters.relay : !filters.direct) return;
+        const a = toCanvas(v.x, v.y), b = toCanvas(t.x, t.y);
+        const inFocus = focusEdges && focusEdges.has(v.id);
+        const color = v.role === 'stop' ? colors.stop : v.role === 'feeder' ? colors.feeder : colors.direct;
+        ctx.globalAlpha = focusEdges ? (inFocus ? 1 : 0.07) : (isRelay ? 0.85 : 0.28);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = inFocus ? 3 : (v.role === 'stop' ? 2.2 : isRelay ? 1.4 : 0.8);
+        ctx.beginPath(); ctx.moveTo(a.cx, a.cy); ctx.lineTo(b.cx, b.cy); ctx.stroke();
+        if (isRelay || inFocus) drawArrow(ctx, a.cx, a.cy, b.cx, b.cy, 0.6, inFocus ? 7 : 5, color);
+        ctx.globalAlpha = 1;
+    };
+    edges.forEach((v) => drawEdge(v, 'direct'));
+    edges.forEach((v) => drawEdge(v, 'relay'));
+
+    // Villages
+    const order = { manual: 0, direct: 1, feeder: 2, stop: 3 };
+    const vs = NET.villages.filter(visible).sort((p, q) => order[p.role] - order[q.role]);
+    for (const v of vs) {
+        const { cx, cy } = toCanvas(v.x, v.y);
+        ctx.globalAlpha = dim(v.id) ? 0.18 : 1;
+        const found = matchesFind(v);
+        if (v.role === 'stop') {
+            drawDiamond(ctx, cx, cy, 6.5, colors.stop, colors.canvasBg);
+        } else if (v.role === 'manual') {
+            ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+            ctx.fillStyle = colors.canvasBg; ctx.fill();
+            ctx.strokeStyle = colors.manual; ctx.lineWidth = 2; ctx.stroke();
+        } else {
+            ctx.beginPath(); ctx.arc(cx, cy, v.role === 'feeder' ? 4.5 : 3.6, 0, Math.PI * 2);
+            ctx.fillStyle = v.role === 'feeder' ? colors.feeder : colors.direct; ctx.fill();
+            ctx.strokeStyle = colors.canvasBg; ctx.lineWidth = 1; ctx.stroke();
+        }
+        if (found || v.id === pinnedId || v.id === hoverId) {
+            ctx.globalAlpha = 1;
+            ctx.beginPath(); ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+            ctx.strokeStyle = colors.highlight; ctx.lineWidth = 2.5; ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+    }
+    // Mints
+    for (const m of NET.mints) {
+        if (!visible(byId.get(m.id))) continue;
+        const { cx, cy } = toCanvas(m.x, m.y);
+        drawStar(ctx, cx, cy, 13, colors.mint, colors.starStroke);
+    }
+    // Labels: mints always; stops on request or when zoomed in; the focused path always
+    ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left';
+    const label = (v, text, dy) => {
+        const { cx, cy } = toCanvas(v.x, v.y);
+        ctx.lineWidth = 3; ctx.strokeStyle = colors.canvasBg; ctx.strokeText(text, cx + 10, cy + (dy || 4));
+        ctx.fillStyle = colors.text; ctx.fillText(text, cx + 10, cy + (dy || 4));
+    };
+    for (const m of NET.mints) if (visible(byId.get(m.id))) label(m, (m.key === 'N' ? 'North' : 'South') + ' mint', -10);
+    ctx.font = '11px sans-serif';
+    const shortName = (v) => v.n.replace(/ Noble$/, '');
+    for (const v of vs) {
+        const inFocus = focusNodes && focusNodes.has(v.id);
+        if (inFocus || (v.role === 'stop' && (filters.labels || zoomLevel >= 2.5)) || matchesFind(v)) label(v, shortName(v));
+    }
+    ctx.restore();
+}
+
+function redrawChart() { drawChart(); }   // also called by tw-nav.js on theme change
+
+// ---------------------------------------------------------------- details text
+function describe(v) {
+    if (v.isMint) {
+        const direct = (feedersOf.get(v.id) || []).length;
+        return `<b>${v.n}</b> (${coord(v)}) is the ${v.key === 'N' ? 'north' : 'south'} mint. ${direct} routes arrive here.`;
+    }
+    const lines = [`<b>${v.n}</b> (${coord(v)}) &middot; ${ROLE_LABEL[v.role]} &middot; ${v.d.toFixed(1)} fields from the ${v.m === 'N' ? 'north' : 'south'} mint &middot; ${v.mer} merchants at market 25`];
+    if (v.role === 'manual') {
+        lines.push('No route. Pull its resources by hand from the mint.');
+    } else {
+        const path = pathOf(v);
+        const hops = path.slice(1).map((p) => p.isMint ? (p.key === 'N' ? 'North mint' : 'South mint') : p.n).join(' &rarr; ');
+        lines.push(`Route: ${fmt(v.w)} wood, ${fmt(v.c)} clay, ${fmt(v.i)} iron per delivery (${v.k} merchants), ${v.hop.toFixed(1)} fields to its target. Path: ${v.n} &rarr; ${hops}.`);
+    }
+    const fs = feedersOf.get(v.id) || [];
+    if (fs.length) lines.push(`Receives from ${fs.length} village${fs.length > 1 ? 's' : ''}: ${fs.map((f) => f.n).join(', ')}. ${upstreamOf(v).length} villages in total pass through here.`);
+    return lines.join('<br>');
+}
+function updateDetail() {
+    const v = byId.get(hoverId != null ? hoverId : pinnedId);
+    document.getElementById('detail').innerHTML = v ? describe(v) : 'Hover or click a village for details.';
+}
+
+// ---------------------------------------------------------------- interaction
+(function setupInteraction() {
+    const canvas = document.getElementById('chart');
+    const tooltip = document.getElementById('tooltip');
+    const pos = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        return { mx: (e.clientX - rect.left) * (canvas.width / rect.width), my: (e.clientY - rect.top) * (canvas.height / rect.height), rect };
+    };
+    const nearest = (mx, my) => {
+        const t = canvas._transform; if (!t) return null;
+        let best = null, bestD = 16;
+        for (const v of allNodes) {
+            if (!visible(v)) continue;
+            const { cx, cy } = t.toCanvas(v.x, v.y);
+            const d = Math.hypot(mx - cx, my - cy);
+            if (d < bestD) { bestD = d; best = v; }
+        }
+        return best;
+    };
+    let dragging = false, moved = false, sx = 0, sy = 0, px = 0, py = 0;
+    canvas.addEventListener('mousemove', (e) => {
+        if (dragging) return;
+        const { mx, my } = pos(e);
+        const v = nearest(mx, my);
+        const id = v ? v.id : null;
+        if (id !== hoverId) { hoverId = id; drawChart(); updateDetail(); }
+        if (v) {
+            const wrap = canvas.parentElement.getBoundingClientRect();
+            tooltip.style.display = 'block';
+            tooltip.style.left = (e.clientX - wrap.left + 14) + 'px';
+            tooltip.style.top = (e.clientY - wrap.top - 10) + 'px';
+            tooltip.innerHTML = v.isMint ? `<b>${v.n}</b><br>${coord(v)}` :
+                `<b>${v.n}</b> ${coord(v)}<br>${ROLE_LABEL[v.role]}${v.to != null ? '<br>&rarr; ' + (byId.get(v.to).isMint ? 'mint' : byId.get(v.to).n) + ' (' + v.hop.toFixed(1) + ' fields)' : ''}`;
+        } else tooltip.style.display = 'none';
+    });
+    canvas.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; if (hoverId != null) { hoverId = null; drawChart(); updateDetail(); } });
+    canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        zoomLevel = Math.max(0.6, Math.min(20, zoomLevel * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+        drawChart();
+    }, { passive: false });
+    canvas.addEventListener('mousedown', (e) => { dragging = true; moved = false; sx = e.clientX; sy = e.clientY; px = panX; py = panY; });
+    window.addEventListener('mousemove', (e) => {
+        if (!dragging) return;
+        const t = canvas._transform; if (!t) return;
+        const rect = canvas.getBoundingClientRect(), k = canvas.width / rect.width;
+        if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 4) moved = true;
+        if (!moved) return;
+        canvas.style.cursor = 'grabbing';
+        panX = px - ((e.clientX - sx) * k) / t.scale;
+        panY = py - ((e.clientY - sy) * k) / t.scale;
+        drawChart();
+    });
+    window.addEventListener('mouseup', (e) => {
+        if (!dragging) return;
+        dragging = false; canvas.style.cursor = 'crosshair';
+        if (!moved && e.target === canvas) {
+            const { mx, my } = pos(e);
+            const v = nearest(mx, my);
+            pinnedId = v ? (pinnedId === v.id ? null : v.id) : null;
+            drawChart(); updateDetail();
+        }
+    });
+    canvas.addEventListener('dblclick', (e) => { e.preventDefault(); zoomLevel = 1; panX = 0; panY = 0; drawChart(); });
+
+    const bind = (id, key, prop) => document.getElementById(id).addEventListener(prop === 'value' ? 'input' : 'change', (e) => {
+        filters[key] = e.target[prop];
+        if (key === 'mint') { zoomLevel = 1; panX = 0; panY = 0; }
+        drawChart();
+    });
+    bind('fMint', 'mint', 'value'); bind('fDirect', 'direct', 'checked'); bind('fRelay', 'relay', 'checked');
+    bind('fManual', 'manual', 'checked'); bind('fLabels', 'labels', 'checked'); bind('fFind', 'find', 'value');
+})();
+
+// ---------------------------------------------------------------- static parts
+function shapeSvg(role) {
+    const c = `var(${ROLE_VAR[role]})`;
+    if (role === 'mint') return `<svg class="net-legend-shape" viewBox="0 0 20 20"><polygon points="10,1 12.5,7.2 19,7.6 14,11.8 15.6,18.3 10,14.8 4.4,18.3 6,11.8 1,7.6 7.5,7.2" fill="${c}" stroke="var(--tw-star-stroke)" stroke-width="1"/></svg>`;
+    if (role === 'stop') return `<svg class="net-legend-shape" viewBox="0 0 20 20"><polygon points="10,2 18,10 10,18 2,10" fill="${c}"/></svg>`;
+    if (role === 'manual') return `<svg class="net-legend-shape" viewBox="0 0 20 20"><circle cx="10" cy="10" r="5.5" fill="none" stroke="${c}" stroke-width="2.5"/></svg>`;
+    return `<svg class="net-legend-shape" viewBox="0 0 20 20"><circle cx="10" cy="10" r="${role === 'feeder' ? 6 : 5}" fill="${c}"/></svg>`;
+}
+function buildStatic() {
+    const count = (r) => NET.villages.filter((v) => v.role === r).length;
+    const routes = NET.villages.filter((v) => v.to != null);
+    const toMint = routes.filter((v) => byId.get(v.to).isMint).length;
+    const cards = [
+        [routes.length + ' / ' + NET.maxRoutes, 'Routes used'],
+        [toMint, 'Routes straight to a mint'],
+        [routes.length - toMint, 'Routes into a stop'],
+        [count('stop'), 'Stops (all forward automatically)'],
+        [count('manual'), 'Villages with no route'],
+        [NET.sim.noSleep.toFixed(1) + '%', 'Delivered in 24h (simulated)'],
+    ];
+    document.getElementById('statsRow').innerHTML = cards.map(([v, l]) => `<div class="tw-stat-card"><div class="val">${v}</div><div class="lbl">${l}</div></div>`).join('');
+    document.getElementById('notes').innerHTML = NET.notes.map((n) => `<li>${n}</li>`).join('');
+    document.getElementById('legend').innerHTML = ['mint', 'direct', 'feeder', 'stop', 'manual'].map((r) =>
+        `<span class="tw-legend-item">${shapeSvg(r)} ${ROLE_LABEL[r]}${r === 'mint' ? '' : ' (' + count(r) + ')'}</span>`).join('');
+
+    const mintName = (k) => (k === 'N' ? 'North' : 'South');
+    const target = (v) => { const t = byId.get(v.to); return t.isMint ? mintName(t.key) + ' mint' : t.n; };
+    const table = (id, heads, rows) => {
+        const el = document.getElementById(id);
+        el.innerHTML = '<thead><tr>' + heads.map((h) => `<th class="${h.num ? 'num' : ''}">${h.t}</th>`).join('') + '</tr></thead><tbody>' +
+            rows.map((r) => '<tr>' + r.map((c, i) => `<td class="${heads[i].num ? 'num' : ''}">${c}</td>`).join('') + '</tr>').join('') + '</tbody>';
+    };
+    const stops = NET.villages.filter((v) => v.role === 'stop').sort((a, b) => a.m.localeCompare(b.m) || a.d - b.d);
+    document.getElementById('sumStops').textContent = `Stops and what they forward (${stops.length})`;
+    table('tblStops', [{ t: 'Mint' }, { t: 'Stop' }, { t: 'Coords' }, { t: 'Fields to mint', num: 1 }, { t: 'Forwards to' }, { t: 'Receives from' }],
+        stops.map((v) => [mintName(v.m), v.n, coord(v), v.d.toFixed(1), target(v), (feedersOf.get(v.id) || []).map((f) => f.n.replace(/ Noble$/, '')).join(', ')]));
+    const manual = NET.villages.filter((v) => v.role === 'manual').sort((a, b) => a.m.localeCompare(b.m) || a.d - b.d);
+    document.getElementById('sumManual').textContent = `Villages with no route (manual pull) (${manual.length})`;
+    table('tblManual', [{ t: 'Mint' }, { t: 'Village' }, { t: 'Coords' }, { t: 'Fields to mint', num: 1 }, { t: 'Merchants', num: 1 }],
+        manual.map((v) => [mintName(v.m), v.n, coord(v), v.d.toFixed(1), v.mer]));
+    const rs = routes.slice().sort((a, b) => a.m.localeCompare(b.m) || b.d - a.d);
+    document.getElementById('sumRoutes').textContent = `All routes (${rs.length})`;
+    table('tblRoutes', [{ t: 'Mint' }, { t: 'From' }, { t: 'Coords' }, { t: 'To' }, { t: 'Role' }, { t: 'Wood', num: 1 }, { t: 'Clay', num: 1 }, { t: 'Iron', num: 1 }, { t: 'Merchants', num: 1 }, { t: 'Hop (fields)', num: 1 }, { t: 'Fields to mint', num: 1 }],
+        rs.map((v) => [mintName(v.m), v.n, coord(v), target(v), `<span class="net-role-dot" style="background:var(${ROLE_VAR[v.role]})"></span>${v.role === 'stop' ? 'Stop' : v.role === 'feeder' ? 'To stop' : 'Direct'}`, fmt(v.w), fmt(v.c), fmt(v.i), v.k, v.hop.toFixed(1), v.d.toFixed(1)]));
+}
+
+buildStatic();
+drawChart();
+</script>
+</body>
+</html>
