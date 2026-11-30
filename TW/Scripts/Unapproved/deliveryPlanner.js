@@ -492,6 +492,8 @@
         '<label>Resource packs per 24h (%) <input type="number" id="dlvp_packs" value="300" min="1"></label>' +
         '<label>Max routes <input type="number" id="dlvp_max" value="250" min="1"></label>' +
         '<label>Merchant minutes per field <input type="number" id="dlvp_mpf" step="0.01" min="0.01"></label>' +
+        '<label title="Villages with no route are not pulled while you sleep. Routes keep running.">Sleep per day (hours) <input type="number" id="dlvp_sleep" value="8" min="0" max="23" step="0.5"></label>' +
+        '<label title="How often you pull the villages that have no route while you are awake.">Pull by hand every (minutes) <input type="number" id="dlvp_pull" value="30" min="1"></label>' +
         '<label><input type="checkbox" id="dlvp_assume" checked> Assume market 25 and warehouse 30 everywhere</label>' +
         '</div>' +
         '<input type="button" class="btn" id="dlvp_calc" value="Calculate network" disabled><span class="dlvp-msg" id="dlvp_msg">Reading your villages&hellip;</span>' +
@@ -585,10 +587,13 @@
         const split = root.querySelector('input[name="dlvp_split"]:checked').value;      // 'equal' or 'coin'
         if (!rows.length || rows.some((r) => !r.mint || !r.group)) return msg('Choose a mint village and a group in every row.', true);
         if (new Set(rows.map((r) => r.mint)).size < rows.length) return msg('Each mint village can only be listed once.', true);
+        const sleep = parseFloat($('dlvp_sleep').value), pullEvery = parseFloat($('dlvp_pull').value);
         if (!(packs > 0) || !(maxRoutes > 0) || !(mpf > 0)) return msg('Packs, max routes and minutes per field must all be above zero.', true);
+        if (!(sleep >= 0 && sleep < 24)) return msg('Sleep per day must be from 0 to under 24 hours.', true);
+        if (!(pullEvery > 0)) return msg('The minutes between pulls by hand must be above zero.', true);
         busy = true; lock();
         try {
-            localStorage.setItem(STORE_KEY, JSON.stringify({ rows, packs, maxRoutes, split, assume: $('dlvp_assume').checked }));
+            localStorage.setItem(STORE_KEY, JSON.stringify({ rows, packs, maxRoutes, split, sleep, pullEvery, assume: $('dlvp_assume').checked }));
             // All requests of this step first: the groups not read yet, the existing routes, then your group back.
             for (const g of new Set(rows.map((r) => r.group))) {
                 if (groupCache.has(g)) continue;
@@ -619,7 +624,8 @@
             }
             if (!senders.length) throw new Error('The chosen groups contain no villages apart from the mints.');
             // The network is the same for both options; only the split of each delivery into wood, clay and iron differs.
-            const next = planNetwork(senders, mints, { packsPct: packs, mpf, maxRoutes, chunks: CHUNKS_PER_VILLAGE, ratio: split === 'coin' ? COIN_RATIO : [1, 1, 1], headroom: PLAN_HEADROOM, minSave: MIN_SAVING_FIELDS, detour: MAX_DETOUR });
+            // Villages with no route are pulled by hand every `pullEvery` minutes, except while you sleep.
+            const next = planNetwork(senders, mints, { packsPct: packs, mpf, maxRoutes, chunks: CHUNKS_PER_VILLAGE, ratio: split === 'coin' ? COIN_RATIO : [1, 1, 1], headroom: PLAN_HEADROOM, minSave: MIN_SAVING_FIELDS, detour: MAX_DETOUR, pullEveryMin: pullEvery, awakeFrac: (24 - sleep) / 24 });
             next.mints = mints;
             next.packs = packs;
             next.maxRoutes = maxRoutes;
@@ -940,6 +946,8 @@
             if (saved.packs) $('dlvp_packs').value = saved.packs;
             if (saved.split === 'coin') root.querySelector('input[name="dlvp_split"][value="coin"]').checked = true;
             if (saved.maxRoutes) $('dlvp_max').value = saved.maxRoutes;
+            if (saved.sleep >= 0 && saved.sleep < 24) $('dlvp_sleep').value = saved.sleep;
+            if (saved.pullEvery > 0) $('dlvp_pull').value = saved.pullEvery;
             if (saved.assume === false) $('dlvp_assume').checked = false;
             const ids = new Set(allVillages.map((v) => String(v.id))), gids = new Set(groups.map((g) => g.id));
             const rows = (saved.rows || []).filter((r) => ids.has(String(r.mint)) && gids.has(String(r.group)));
