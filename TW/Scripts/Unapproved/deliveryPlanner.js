@@ -30,12 +30,16 @@
 
     // ------------------------------------------------------------------ settings
     const MIN_GAP_MS = 200;         // the game rejects requests that are closer together than this
-    const REQUEST_GAP_MS = 300;     // pause between requests; anything below 200 is raised to 200
+    const REQUEST_GAP_MS = 250;     // pause between requests; anything below 200 is raised to 200
     const ROUTE_TIME = '0.001';     // "time" field of a recurring route; 0.001 fires about every 2 minutes
     const RECURRING = true;
     const ARRIVAL_TIME = true;      // same as routes created by hand
     const CHUNKS_PER_VILLAGE = 3;   // each delivery uses a third of the village's merchants (78 of 235 = 26,000 of each)
     const COIN_RATIO = [11760, 12600, 10500];   // wood, clay, iron for one coin; used by the "coin ratio" option
+    // Which villages send to a stop instead of straight to the mint:
+    const PLAN_HEADROOM = 1.15;     // plan for 15% more packs than entered, so villages that only just keep up get a stop too
+    const MIN_SAVING_FIELDS = 2;    // the trip to the stop must be at least this many fields shorter than the trip to the mint
+    const MAX_DETOUR = 1.15;        // and the path through the stop at most 15% longer than the straight line to the mint
     const VERIFY_EVERY = 1;         // read the route list to confirm after this many created routes (1 = after every route)
     const GAP_MS = Math.max(MIN_GAP_MS, REQUEST_GAP_MS);
     const STORE_KEY = 'dlvp_' + (game_data.world || 'world');
@@ -269,21 +273,27 @@
      * Returns {routes, manual, unroutable, stats}. Each route: {from, to (sender or mint), toMint, role, k, wood, clay, iron, hop}.
      */
     function planNetwork(senders, mints, opt) {
-        // chunks: a delivery uses 1/chunks of the village's merchants. ratio: how a delivery is split into wood, clay, iron.
-        const o = Object.assign({ packsPct: 300, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, ratio: [1, 1, 1], tickLossMin: 2, detour: 1.4, pullEveryMin: 30, awakeFrac: 16 / 24 }, opt || {});
+        // chunks:   a delivery uses 1/chunks of the village's merchants. ratio: how a delivery is split into wood, clay, iron.
+        // headroom: the network is planned for this much more than packsPct, so villages that only just keep up at
+        //           packsPct get a stop as well (simulated: no different at the planned rate, clearly better above it).
+        // minSave:  a village only sends to a stop if that trip is at least this many fields shorter than going direct.
+        // detour:   ... and only if the path through the stop is at most this much longer than the straight line.
+        const o = Object.assign({ packsPct: 300, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, ratio: [1, 1, 1], headroom: 1.15, minSave: 2, detour: 1.15, tickLossMin: 2, pullEveryMin: 30, awakeFrac: 16 / 24 }, opt || {});
         const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
         const tmin = (a, b) => Math.max(1, Math.round(D(a, b) * o.mpf));         // one-way minutes
         const cyc = (a, b) => (2 * tmin(a, b) + o.tickLossMin) / 60;              // hours per round trip
+        const lamAt = (s, pct) => ((pct / 100) * 3 * s.cap) / o.hours / 1000;    // loads (1000 resources) per hour to keep up
 
         const unroutable = senders.filter((s) => Math.floor(s.mer / o.chunks) < 1);
         const V = senders.filter((s) => Math.floor(s.mer / o.chunks) >= 1).map((s, idx) => {
             const m = mints[s.mint];
-            const lam = ((o.packsPct / 100) * 3 * s.cap) / o.hours / 1000;        // loads (1000 resources) per hour to keep up
+            const lam = lamAt(s, o.packsPct * o.headroom);
             const cm = cyc(s, m);
             const pull = (Math.ceil((2 * tmin(s, m) + 1) / o.pullEveryMin) * o.pullEveryMin) / 60;
+            const manualCap = (s.mer * o.awakeFrac) / pull;
             return Object.assign({}, s, {
                 idx, dm: D(s, m), lam, capOut: s.mer / cm, direct: Math.min(lam, s.mer / cm),
-                struggling: lam * cm > s.mer + 1e-9, manualRate: Math.min(lam, (s.mer * o.awakeFrac) / pull),
+                struggling: lam * cm > s.mer + 1e-9, manualCap, manualRate: Math.min(lam, manualCap),
             });
         });
         const N = V.length;
@@ -291,10 +301,10 @@
         const byDist = V.slice().sort((a, b) => a.dm - b.dm || a.id - b.id);
         const strugglers = V.filter((v) => v.struggling);
 
-        // Possible stops for each struggling village: nearer the same mint and roughly on the way
+        // Possible stops for each struggling village: nearer the same mint, a worthwhile saving, and close to the straight line
         const cand = new Map();
         for (const f of strugglers) {
-            cand.set(f.idx, V.filter((j) => j.mint === f.mint && !j.struggling && j.idx !== f.idx && j.dm <= f.dm - 0.5 && D(f, j) < f.dm && D(f, j) + j.dm <= o.detour * f.dm)
+            cand.set(f.idx, V.filter((j) => j.mint === f.mint && !j.struggling && j.idx !== f.idx && j.dm <= f.dm - 0.5 && f.dm - D(f, j) >= Math.max(o.minSave, 1e-9) && D(f, j) + j.dm <= o.detour * f.dm)
                 .map((j) => ({ j: j.idx, x: Math.min(f.lam, f.mer / cyc(f, j)) })));
         }
 
@@ -392,10 +402,24 @@
         const rank = { stop: 0, direct: 1, feeder: 2 };                             // forwarding routes first, feeds last
         routes.sort((p, q) => rank[p.role] - rank[q.role] || p.from.mint - q.from.mint || p.from.dm - q.from.dm);
         const manual = [...best.manualSet].map((i) => V[i]).sort((p, q) => p.mint - q.mint || p.dm - q.dm);
-        const need = V.reduce((s, v) => s + v.lam, 0);
+        // Share of the packs the finished network keeps up with at a given pack rate, by the same model.
+        const keptUpAt = (pct) => {
+            const inflow = new Float64Array(N);
+            let total = 0, need = 0;
+            for (const v of V) {
+                need += lamAt(v, pct);
+                const c = best.manualSet.has(v.idx) ? null : best.res.target.get(v.idx);
+                if (c) inflow[c.j] += Math.min(lamAt(v, pct), v.mer / cyc(v, V[c.j]));
+            }
+            for (const v of V) {
+                if (best.manualSet.has(v.idx)) total += Math.min(lamAt(v, pct), v.manualCap);
+                else if (!best.res.target.get(v.idx)) total += Math.min(v.capOut, lamAt(v, pct) + inflow[v.idx]);
+            }
+            return need ? (100 * total) / need : 0;
+        };
         return {
             routes, manual, unroutable,
-            stats: { villages: N, routes: routes.length, stops: best.stops.size, feeders: routes.filter((r) => r.role === 'feeder').length, direct: routes.filter((r) => r.role === 'direct').length, manual: manual.length, estimate: need ? (100 * best.res.total) / need : 0, strugglers: strugglers.length },
+            stats: { villages: N, routes: routes.length, stops: best.stops.size, feeders: routes.filter((r) => r.role === 'feeder').length, direct: routes.filter((r) => r.role === 'direct').length, manual: manual.length, estimate: keptUpAt(o.packsPct), estimateAbove: keptUpAt(o.packsPct * o.headroom), strugglers: strugglers.length },
         };
     }
     // <<< PLANNER CORE
@@ -595,8 +619,9 @@
             }
             if (!senders.length) throw new Error('The chosen groups contain no villages apart from the mints.');
             // The network is the same for both options; only the split of each delivery into wood, clay and iron differs.
-            const next = planNetwork(senders, mints, { packsPct: packs, mpf, maxRoutes, chunks: CHUNKS_PER_VILLAGE, ratio: split === 'coin' ? COIN_RATIO : [1, 1, 1] });
+            const next = planNetwork(senders, mints, { packsPct: packs, mpf, maxRoutes, chunks: CHUNKS_PER_VILLAGE, ratio: split === 'coin' ? COIN_RATIO : [1, 1, 1], headroom: PLAN_HEADROOM, minSave: MIN_SAVING_FIELDS, detour: MAX_DETOUR });
             next.mints = mints;
+            next.packs = packs;
             next.maxRoutes = maxRoutes;
             next.sendRoutes = next.routes.map((r, n) => ({ n, startId: r.from.id, sx: r.from.x, sy: r.from.y, tx: r.to.x, ty: r.to.y, wood: r.wood, clay: r.clay, iron: r.iron, startName: r.from.name, targetName: r.to.name, status: '' }));
             plan = next;                 // the old plan is only replaced once everything has been read
@@ -723,7 +748,8 @@
     function renderPlan() {
         $('dlvp_result').style.display = '';
         const s = plan.stats;
-        const cards = [[s.routes + ' / ' + $('dlvp_max').value, 'Routes used'], [s.direct, 'Send direct'], [s.feeders, 'Send to a stop'], [s.stops, 'Stops (all forward)'], [s.manual, 'No route'], [s.estimate.toFixed(1) + '%', 'Of the pack rate kept up with (model)']];
+        const cards = [[s.routes + ' / ' + $('dlvp_max').value, 'Routes used'], [s.direct, 'Send direct'], [s.feeders, 'Send to a stop'], [s.stops, 'Stops (all forward)'], [s.manual, 'No route'],
+            [s.estimate.toFixed(1) + '%', 'Kept up with at ' + plan.packs + '% packs (model)'], [s.estimateAbove.toFixed(1) + '%', 'at ' + Math.round(plan.packs * PLAN_HEADROOM) + '% packs (model)']];
         $('dlvp_stats').innerHTML = cards.map(([v, l]) => '<div class="dlvp-stat"><b>' + v + '</b>' + l + '</div>').join('');
         const mintName = (k) => plan.mints[k].name.replace(/ Noble$/, '');
         const roleText = { stop: 'Stop', direct: 'Direct', feeder: 'To stop' };

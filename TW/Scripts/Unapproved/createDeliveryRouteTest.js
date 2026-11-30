@@ -16,7 +16,7 @@
     // [startVillageId, startX, startY, targetX, targetY, wood, clay, iron, startName, targetName]
     const ROUTE = [18626, 439, 378, 439, 377, 26000, 26000, 26000, "091 Noble", "* NORTH MINT 041 Noble"];
 
-    const REQUEST_GAP_MS = 300;     // pause between requests; anything below 200 is raised to 200
+    const REQUEST_GAP_MS = 250;     // pause between requests; anything below 200 is raised to 200
     const MIN_GAP_MS = 200;
     const ROUTE_TIME = '0.001';     // "time" field of a recurring route; 0.001 fires about every 2 minutes
     const RECURRING = true;

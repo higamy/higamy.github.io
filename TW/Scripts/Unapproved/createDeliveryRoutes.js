@@ -16,7 +16,7 @@
     'use strict';
 
     // ------------------------------------------------------------------ settings
-    const REQUEST_GAP_MS = 300;     // pause between requests; anything below 200 is raised to 200
+    const REQUEST_GAP_MS = 250;     // pause between requests; anything below 200 is raised to 200
     const MIN_GAP_MS = 200;         // the game rejects requests that are closer together than this
     const MAX_ROUTES = 250;         // account-wide limit on trading routes
     const AUTO = false;             // false: one route per click / Enter. true: keep going without clicks (same gap)
