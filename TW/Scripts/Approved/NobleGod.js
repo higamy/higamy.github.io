@@ -1180,7 +1180,7 @@ function formatDate(date) {
     const seconds = pad(date.getSeconds());
     const milliseconds = pad(date.getMilliseconds(), 3);
 
-    return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}:${milliseconds}`;
+    return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}:[color=red][i]${milliseconds}[/i][/color]`;
 }
 
 function buildPlanLine(nukeSend, nobleCount) {
