@@ -285,6 +285,13 @@ function isAttackRowIncluded(rowInfo, options) {
     return false;
 }
 
+// The arrival time on the village info page is shown as e.g. "today at 14:22:05:789",
+// with the milliseconds after the final colon. data-endtime only holds whole seconds.
+function getArrivalMilliseconds(row) {
+    let match = (row.textContent || '').match(/\d{1,2}:\d{2}:\d{2}:(\d{3})/);
+    return match ? parseInt(match[1], 10) : 0;
+}
+
 function getLatestDate(dates) {
     return dates.reduce((latest, current) => {
         return [(new Date(current) > new Date(latest)) ? current : latest];
@@ -1173,7 +1180,11 @@ function formatDate(date) {
     const seconds = pad(date.getSeconds());
     const milliseconds = pad(date.getMilliseconds(), 3);
 
-    return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+    return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}:${milliseconds}`;
+}
+
+function buildPlanLine(nukeSend, nobleCount) {
+    return `\n[unit]snob[/unit] #${nukeSend['Noble Number']} of ${nobleCount}  | [unit]ram[/unit] ${nukeSend['Nuke Number']} of ${nukeSend['Number Of Nukes']}  | ${nukeSend['Launch String']} | ${nukeSend['Land String']} | ${nukeSend['Launch Coord']} ->  ${nukeSend['Land Coord']} | [url=${nukeSend['url']}]Attack[/url]`;
 }
 
 async function init() {
@@ -1298,7 +1309,7 @@ async function init() {
                 let lastNukeTime = 0;
                 for (let largeAttackRow of largeAttackRows) {
                     let endTimeText = parseInt($(largeAttackRow).find('span[data-endtime]').attr('data-endtime'));
-                    endTimes.push(new Date(endTimeText * 1000));
+                    endTimes.push(new Date(endTimeText * 1000 + getArrivalMilliseconds(largeAttackRow)));
                     lastNukeTime = Math.max(lastNukeTime, endTimeText);
                 }
 
@@ -1426,7 +1437,7 @@ async function init() {
                 }
 
                 numberOfSends++;
-                resultString = resultString + `\n[unit]snob[/unit] #${nukeSend['Noble Number']} of ${nobleNumbers[nukeSend['Land Village ID']]}  | [unit]ram[/unit] ${nukeSend['Nuke Number']} of ${nukeSend['Number Of Nukes']}  | ${nukeSend['Launch String']} | ${nukeSend['Land String']} | ${nukeSend['Launch Coord']} ->  ${nukeSend['Land Coord']} | [url=${nukeSend['url']}]Attack[/url]`
+                resultString = resultString + buildPlanLine(nukeSend, nobleNumbers[nukeSend['Land Village ID']]);
             }
 
             // Copy to clipboard
