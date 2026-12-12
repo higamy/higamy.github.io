@@ -1,24 +1,28 @@
 /*
  * Relic Clusters
  *
- * Finds the 2 areas of your villages where all of your offence relics, equipped together, help the most
+ * Finds the 2 areas of your villages where all of your offence relics, equipped together, reach the most
  * villages. Unlike a planner that spreads relics over the whole account, every relic of a cluster sits in one
- * connected patch, so the bonus is concentrated where your villages are densest.
+ * connected patch, so the relics overlap where your villages are densest.
  *
  * How to use
  *   1. Run on any in-game page (desktop layout, premium for the production overview).
- *   2. Check the settings (10 relics, range 4, +10% each, 20% cap = Renowned relics) and, if you like, pick the
- *      village group that should count (e.g. your offence villages). Relics may sit in any of your villages.
+ *   2. Check the settings (10 relics, range 4 = Renowned, each village aiming to be in range of all 10) and, if
+ *      you like, pick the village group that should count (e.g. your offence villages). Relics may sit in any
+ *      of your villages.
  *   3. Click "Find clusters". The map shows every village, the 2 clusters and each relic's range.
- *   4. Copy the coordinate lists: where to equip the relics, and which villages get the bonus.
+ *   4. Copy the coordinate lists: where to equip the relics, and which villages are in range.
  *
  * How the clusters are scored
- *   - A village's bonus is the sum of the relics in range (straight-line distance, range inclusive), capped
- *     (20% by default). With +10% relics a village is full with 2 relics in range; a 3rd adds nothing.
- *   - "Aim" (default: most villages at the full bonus) decides what counts most. Total bonus alone treats +10% in
- *     two villages the same as +20% in one, so its clusters spread thinner; the default packs relics in pairs.
+ *   - Relics differ in type and secondary stats, so every relic in range adds something (the 20% cap is per stat,
+ *     and a set of different relics touches many stats). A village counts up to the "target" number of relics in
+ *     range (default 10, i.e. all of them); more than that adds nothing. Range: straight-line distance, inclusive.
+ *   - The score is the number of relics in range, summed over the villages (default). With the target at 10 each
+ *     relic simply counts the villages it reaches, so the relics go where most villages are within range of them.
+ *     The other aim, "most villages in range of the target number", puts villages that reach the target first;
+ *     with a target of 10 that only finds a tight blob of about 10 villages, so it is meant for lower targets.
  *   - A cluster is up to N relics in different villages, each within "spread" fields of another relic of the
- *     same cluster (default twice the range, so the areas touch), and its score is the total bonus it gives.
+ *     same cluster (default twice the range, so the areas touch).
  *   - Cluster 2 is the best cluster among the villages cluster 1 does not reach: no village is in both.
  *
  * Reads one page (two if you choose a group). Sends nothing, changes nothing.
@@ -33,11 +37,11 @@
     }
 
     // ------------------------------------------------------------------ settings
-    const DEFAULTS = { relics: 10, range: 4, bonus: 10, cap: 20, clusters: 2, aim: 'full' };
+    const DEFAULTS = { relics: 10, range: 4, target: 10, clusters: 2, aim: 'total' };
     const MIN_GAP_MS = 200;          // the game rejects requests that are closer together than this
     const REQUEST_GAP_MS = 250;
     const GAP_MS = Math.max(MIN_GAP_MS, REQUEST_GAP_MS);
-    const STORE_KEY = 'relc_' + (game_data.world || 'world');
+    const STORE_KEY = 'relc2_' + (game_data.world || 'world');
 
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -148,23 +152,26 @@
     // >>> CLUSTER CORE (pure: no page access, so it can be tested on its own)
     /*
      * villages: [{ id, name, x, y, counts (default true), canHold (default true) }]
-     *   counts  - the village's bonus is part of the score
+     *   counts  - the village is part of the score
      *   canHold - a relic may be equipped here
-     * opt: { relics, range, bonus, cap, spread, clusters, aim }
-     *   aim 'full'  - most villages at the cap first, then most bonus in total (concentrated)
-     *   aim 'total' - most bonus in total (+10% in two villages = +20% in one, so it may spread thinner)
-     * Returns { clusters: [{ relics: [index], hits: Map(index -> relics in range), value (total bonus %), full, partial, wasted }], cover }
+     * opt: { relics, range, target, spread, clusters, aim }
+     *   target      - a village counts up to this many relics in range (default 10, capped at relics)
+     *   aim 'total' - most relics in range, summed over villages (each village up to the target). Default.
+     *   aim 'full'  - most villages in range of the target number first, then the sum as above
+     * Returns { clusters: [{ relics: [index], hits: Map(index -> relics in range), value (relics in range, summed),
+     *           full (villages at the target), partial, wasted (relics in range beyond the target) }], cover }
      * hits leaves out villages an earlier cluster reaches.
      */
     function planRelicClusters(villages, opt) {
         const o = Object.assign({}, DEFAULTS, opt || {});
         if (!(o.spread > 0)) o.spread = 2 * o.range;
+        o.target = Math.max(1, Math.min(o.relics, o.target || o.relics));
         const n = villages.length, r2 = o.range * o.range, s2 = o.spread * o.spread;
         const d2 = (a, b) => (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
-        const bonusOf = (k) => Math.min(o.cap, k * o.bonus);
-        // what one village is worth to the search: in 'full' a village at the cap outweighs any amount of partial bonus
-        const FULL = o.aim === 'full' ? 1000 * o.cap : 0;
-        const val = (k) => bonusOf(k) + (k && bonusOf(k) >= o.cap - 1e-9 ? FULL : 0);
+        const countOf = (k) => Math.min(o.target, k);
+        // what one village is worth to the search: in 'full' a village at the target outweighs any number of partial ones
+        const FULL = o.aim === 'full' ? 1000 * o.target : 0;
+        const val = (k) => countOf(k) + (k >= o.target ? FULL : 0);
 
         // cover[i]: villages a relic in village i reaches (itself included). near[i]: relic spots linked to i.
         const byCoord = new Map(villages.map((v, i) => [v.x + '|' + v.y, i]));
@@ -184,7 +191,7 @@
         const holdable = villages.map((v) => v.canHold !== false);
         const hits = new Int16Array(n);
 
-        // Score of a set of relic spots: total bonus, then villages reached, then how compact it is.
+        // Score of a set of relic spots: value, then villages reached, then how compact it is.
         function evaluate(set) {
             hits.fill(0);
             for (const i of set) for (const j of cover[i]) hits[j]++;
@@ -205,7 +212,7 @@
             return seen.size === set.length;
         }
 
-        // Greedy from one seed: add the linked spot that adds the most bonus until nothing more is gained.
+        // Greedy from one seed: add the linked spot that adds the most value until nothing more is gained.
         function grow(seed, spots) {
             const set = [seed], used = new Set(set), h = new Int16Array(n);
             for (const j of cover[seed]) h[j]++;
@@ -270,6 +277,13 @@
                 const set = grow(s, spots), key = set.slice().sort((a, b) => a - b).join(',');
                 if (!tried.has(key)) tried.set(key, { set, score: evaluate(set) });
             }
+            // Also: the N relic spots nearest to each village (a tight blob, where many villages see every relic).
+            for (const a of spots) {
+                const set = [...spots].sort((p, q) => d2(villages[p], villages[a]) - d2(villages[q], villages[a])).slice(0, o.relics);
+                if (!connected(set)) continue;
+                const key = set.slice().sort((p, q) => p - q).join(',');
+                if (!tried.has(key)) tried.set(key, { set, score: evaluate(set) });
+            }
             const top = [...tried.values()].sort((a, b) => (better(a.score, b.score) ? -1 : better(b.score, a.score) ? 1 : 0)).slice(0, 12);
             let best = null;
             for (const t of top) { const r = improve(t.set.slice(), spots); if (!best || better(r.score, best.score)) best = r; }
@@ -282,15 +296,14 @@
             if (!b) break;
             const h = new Map();
             for (const i of b.set) for (const j of cover[i]) if (!taken[j]) h.set(j, (h.get(j) || 0) + 1);
-            let full = 0, partial = 0, wasted = 0, bonus = 0;
-            const reach = Math.ceil(o.cap / o.bonus - 1e-9);
+            let full = 0, partial = 0, wasted = 0, value = 0;
             for (const [j, k] of h) {
                 if (!counts[j]) continue;
-                bonus += bonusOf(k);
-                if (bonusOf(k) >= o.cap - 1e-9) full++; else partial++;
-                if (k > reach) wasted += k - reach;
+                value += countOf(k);
+                if (k >= o.target) full++; else partial++;
+                if (k > o.target) wasted += k - o.target;
             }
-            clusters.push({ relics: b.set, hits: h, value: bonus, full, partial, wasted });
+            clusters.push({ relics: b.set, hits: h, value, full, partial, wasted });
             // the next cluster may not count, or hold a relic in, any village this one reaches
             for (const j of h.keys()) { counts[j] = false; holdable[j] = false; taken[j] = 1; }
         }
@@ -353,17 +366,16 @@
         '<div class="relc-opts">' +
         '<label>Relics per cluster <input type="number" id="relc_relics" min="1" max="10" value="' + DEFAULTS.relics + '"></label>' +
         '<label title="Renowned = 4, Superior / Enhanced = 3, Sturdy / Shoddy = 2">Range (fields) <input type="number" id="relc_range" min="1" max="10" value="' + DEFAULTS.range + '"></label>' +
-        '<label title="Main stat of one relic: Renowned +10%">Bonus per relic (%) <input type="number" id="relc_bonus" min="1" max="50" value="' + DEFAULTS.bonus + '"></label>' +
-        '<label title="Most one village can get from all relics together">Cap per village (%) <input type="number" id="relc_cap" min="1" max="100" value="' + DEFAULTS.cap + '"></label>' +
+        '<label title="A village counts up to this many relics in range; more adds nothing. 10 = every village should see all 10 relics.">Target relics per village <input type="number" id="relc_target" min="1" max="10" value="' + DEFAULTS.target + '"></label>' +
         '<label title="Each relic must be within this many fields of another relic of the same cluster. Twice the range means their areas touch.">Spread (fields) <input type="number" id="relc_spread" min="1" max="40" step="0.5" value="8"></label>' +
-        '<label>Aim for <select id="relc_aim"><option value="full">most villages at the full bonus (dense)</option><option value="total">most bonus in total (may spread thinner)</option></select></label>' +
+        '<label>Aim for <select id="relc_aim"><option value="total">most relics in range, summed over villages</option><option value="full">most villages in range of the target number</option></select></label>' +
         '<label title="Only these villages count towards the score. Relics may still be equipped in any of your villages.">Villages that count <select id="relc_group"><option value="0">All villages</option></select></label>' +
         '</div>' +
         '<input type="button" class="btn" id="relc_calc" value="Find clusters" disabled><span class="relc-msg" id="relc_msg">Reading your villages&hellip;</span>' +
         '<div id="relc_result" style="display:none">' +
         '<h3>2. Clusters</h3><div class="relc-stats" id="relc_stats"></div>' +
         '<div class="relc-flex"><div class="relc-mapwrap"><canvas id="relc_map" width="680" height="700"></canvas><div class="relc-tip" id="relc_tip"></div>' +
-        '<div class="relc-hint">Hover a village for its bonus. Click to pin. Scroll to zoom, drag to pan, double-click to reset.</div></div>' +
+        '<div class="relc-hint">Hover a village for its relics in range. Click to pin. Scroll to zoom, drag to pan, double-click to reset.</div></div>' +
         '<div class="relc-side"><div class="relc-legend" id="relc_legend"></div>' +
         '<div><label><input type="checkbox" id="relc_rings" checked> Show relic ranges</label></div>' +
         '<div class="relc-detail" id="relc_detail">Hover or click a village for details.</div>' +
@@ -394,8 +406,8 @@
     async function calculate() {
         if (limiter.halted) return onHalt();
         if (busy) return;
-        const relics = readNum('relc_relics', 1, 10), range = readNum('relc_range', 1, 10), bonus = readNum('relc_bonus', 0.1, 100), cap = readNum('relc_cap', 0.1, 100), spread = readNum('relc_spread', 1, 40);
-        if ([relics, range, bonus, cap, spread].some((v) => v == null)) return msg('Check the settings: relics 1-10, range 1-10, spread 1-40.', true);
+        const relics = readNum('relc_relics', 1, 10), range = readNum('relc_range', 1, 10), target = readNum('relc_target', 1, 10), spread = readNum('relc_spread', 1, 40);
+        if ([relics, range, target, spread].some((v) => v == null)) return msg('Check the settings: relics 1-10, range 1-10, target 1-10, spread 1-40.', true);
         const groupId = $('relc_group').value, aim = $('relc_aim').value;
         busy = true; lock();
         try {
@@ -410,12 +422,12 @@
                 counted = groupCache.get(groupId);
                 if (!counted.size) { msg('That group has no villages.', true); return; }
             }
-            localStorage.setItem(STORE_KEY, JSON.stringify({ relics, range, bonus, cap, spread, group: groupId, aim }));
+            localStorage.setItem(STORE_KEY, JSON.stringify({ relics, range, target, spread, group: groupId, aim }));
             msg('Searching…');
             await sleep(30);   // let the message show before the search blocks the page
             const t0 = performance.now();
             const vs = allVillages.map((v) => ({ id: v.id, name: v.name, x: v.x, y: v.y, counts: !counted || counted.has(v.id) }));
-            result = planRelicClusters(vs, { relics, range, bonus, cap, spread, clusters: 2, aim });
+            result = planRelicClusters(vs, { relics, range, target, spread, clusters: 2, aim });
             if (!result.clusters.length) { msg('No cluster found.', true); return; }
             msg('Done in ' + ((performance.now() - t0) / 1000).toFixed(1) + ' s.' + (result.clusters.length < 2 ? ' Only one cluster: no villages left outside it.' : ''));
             renderResult(counted);
@@ -436,9 +448,9 @@
         const cards = [];
         result.clusters.forEach((c, k) => {
             const sw = '<span class="relc-swatch" style="background:' + COLORS.c[k] + '"></span>';
-            cards.push(['<b>' + c.full + '</b>' + sw + CL_NAME[k] + ': villages at ' + o.cap + '%']);
-            cards.push(['<b>' + c.partial + '</b>' + sw + CL_NAME[k] + ': villages below ' + o.cap + '%']);
-            cards.push(['<b>' + (c.value / o.cap).toFixed(1) + '</b>' + sw + CL_NAME[k] + ': full-bonus equivalent' + (c.relics.length < o.relics ? ' (' + c.relics.length + ' relics needed)' : '')]);
+            cards.push(['<b>' + c.full + '</b>' + sw + CL_NAME[k] + ': villages with ' + tgt(o) + ' in range']);
+            cards.push(['<b>' + c.partial + '</b>' + sw + CL_NAME[k] + ': villages with fewer']);
+            cards.push(['<b>' + (c.full + c.partial ? (c.value / (c.full + c.partial)).toFixed(1) : '0') + '</b>' + sw + CL_NAME[k] + ': average relics in range' + (c.relics.length < o.relics ? ' (' + c.relics.length + ' relics placed)' : '')]);
         });
         cards.push(['<b>' + counting + '</b>Villages that count']);
         $('relc_stats').innerHTML = cards.map(([h]) => '<div class="relc-stat">' + h + '</div>').join('');
@@ -448,8 +460,8 @@
             const benefit = [...c.hits.keys()].filter((j) => !counted || counted.has(allVillages[j].id)).sort((a, b) => c.hits.get(b) - c.hits.get(a));
             return '<h3 style="color:' + COLORS.c[k] + '">' + CL_NAME[k] + '</h3>' +
                 list('relc_l' + k + 'r', 'Equip relics here (' + c.relics.length + ')', c.relics.map(co).join(' '), 2) +
-                list('relc_l' + k + 'b', 'Villages that get the bonus (' + benefit.length + ')', benefit.map(co).join(' '), 4);
-        }).join('') + '<div class="relc-hint">Coordinates separated by a space.' + (result.clusters.some((c) => c.wasted) ? ' Some villages are in range of more relics than the cap needs; that cannot be avoided without losing coverage elsewhere.' : '') + '</div>';
+                list('relc_l' + k + 'b', 'Villages in range, most relics first (' + benefit.length + ')', benefit.map(co).join(' '), 4);
+        }).join('') + '<div class="relc-hint">Coordinates separated by a space.' + (result.clusters.some((c) => c.wasted) ? ' Some villages are in range of more relics than the target.' : '') + '</div>';
 
         $('relc_table').innerHTML = '<thead><tr><th>Cluster</th><th>Village</th><th class="num">In range</th><th class="num">Only this relic</th></tr></thead><tbody>' +
             result.clusters.map((c, k) => c.relics.map((i) => {
@@ -460,13 +472,14 @@
         const dot = (fill, stroke, r) => '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="' + (r || 5.5) + '" fill="' + fill + '"' + (stroke ? ' stroke="' + stroke + '" stroke-width="2.5"' : '') + '/></svg>';
         const star = (fill) => '<svg viewBox="0 0 20 20"><polygon points="10,1 12.5,7.2 19,7.6 14,11.8 15.6,18.3 10,14.8 4.4,18.3 6,11.8 1,7.6 7.5,7.2" fill="' + fill + '" stroke="#3e2b0d"/></svg>';
         $('relc_legend').innerHTML = result.clusters.map((c, k) =>
-            '<span>' + star(COLORS.c[k]) + CL_NAME[k] + ' relic</span><span>' + dot(COLORS.c[k]) + 'at ' + o.cap + '%</span><span>' + dot(COLORS.bg, COLORS.c[k], 4.5) + 'below ' + o.cap + '%</span>').join('') +
-            '<span>' + dot(COLORS.other, null, 4) + 'No bonus</span>' + (counted ? '<span>' + dot(COLORS.bg, COLORS.other, 3.5) + 'Not counted (outside the group)</span>' : '');
+            '<span>' + star(COLORS.c[k]) + CL_NAME[k] + ' relic</span><span>' + dot(COLORS.c[k]) + tgt(o) + ' in range</span><span>' + dot(COLORS.bg, COLORS.c[k], 4.5) + 'fewer (stronger fill = more relics)</span>').join('') +
+            '<span>' + dot(COLORS.other, null, 4) + 'No relic in range</span>' + (counted ? '<span>' + dot(COLORS.bg, COLORS.other, 3.5) + 'Not counted (outside the group)</span>' : '');
         zoom = 1; panX = 0; panY = 0; hoverIdx = null; pinnedIdx = null;
         countedSet = counted;
         drawMap(); updateDetail();
     }
     let countedSet = null;
+    const tgt = (o) => o.target === o.relics ? 'all ' + o.relics : o.target + '+';
     function list(id, title, text, rows) {
         return '<div class="relc-list"><div class="relc-list-h"><b>' + esc(title) + '</b><input type="button" class="btn relc-copy" data-for="' + id + '" value="Copy"></div>' +
             '<textarea id="' + id + '" readonly rows="' + rows + '" spellcheck="false">' + esc(text) + '</textarea></div>';
@@ -476,7 +489,7 @@
         const v = allVillages[i], f = info[i], o = result.options;
         const parts = [esc(v.name) + ' (' + v.x + '|' + v.y + ')'];
         if (f.relic) parts.push('<b>Relic equipped here</b> (' + CL_NAME[f.cluster] + ')');
-        if (f.cluster >= 0) parts.push(CL_NAME[f.cluster] + ': ' + f.hits + ' relic' + (f.hits === 1 ? '' : 's') + ' in range, +' + Math.min(o.cap, f.hits * o.bonus) + '%');
+        if (f.cluster >= 0) parts.push(CL_NAME[f.cluster] + ': ' + f.hits + ' relic' + (f.hits === 1 ? '' : 's') + ' in range');
         else parts.push('No relic in range');
         if (countedSet && !countedSet.has(v.id)) parts.push('Not in the chosen group, so not counted');
         return parts;
@@ -523,9 +536,9 @@
             });
             ctx.globalAlpha = 1;
         }
-        // villages: no bonus first, then partial, then full, relics on top
+        // villages: no relic in range first, then partial, then full, relics on top
         const order = allVillages.map((_, i) => i).sort((a, b) => rank(a) - rank(b));
-        function rank(i) { const f = info[i]; return f.relic ? 3 : f.cluster < 0 ? 0 : Math.min(o.cap, f.hits * o.bonus) >= o.cap ? 2 : 1; }
+        function rank(i) { const f = info[i]; return f.relic ? 3 : f.cluster < 0 ? 0 : f.hits >= o.target ? 2 : 1; }
         for (const i of order) {
             const v = allVillages[i], f = info[i], { cx, cy } = P(v.x, v.y);
             const notCounted = countedSet && !countedSet.has(v.id);
@@ -538,10 +551,13 @@
                 ctx.beginPath(); ctx.arc(cx, cy, notCounted ? 3 : 3.2, 0, 2 * Math.PI);
                 if (notCounted) { ctx.fillStyle = COLORS.bg; ctx.fill(); ctx.strokeStyle = f.cluster < 0 ? COLORS.other : COLORS.c[f.cluster]; ctx.lineWidth = 1.2; ctx.stroke(); }
                 else { ctx.fillStyle = COLORS.other; ctx.fill(); }
-            } else if (Math.min(o.cap, f.hits * o.bonus) >= o.cap) {
+            } else if (f.hits >= o.target) {
                 ctx.beginPath(); ctx.arc(cx, cy, 4.2, 0, 2 * Math.PI); ctx.fillStyle = COLORS.c[f.cluster]; ctx.fill(); ctx.strokeStyle = COLORS.bg; ctx.lineWidth = 1; ctx.stroke();
             } else {
-                ctx.beginPath(); ctx.arc(cx, cy, 3.8, 0, 2 * Math.PI); ctx.fillStyle = COLORS.bg; ctx.fill(); ctx.strokeStyle = COLORS.c[f.cluster]; ctx.lineWidth = 2; ctx.stroke();
+                // fewer than the target: the more relics in range, the stronger the fill
+                ctx.beginPath(); ctx.arc(cx, cy, 3.8, 0, 2 * Math.PI); ctx.fillStyle = COLORS.bg; ctx.fill();
+                const a = ctx.globalAlpha; ctx.globalAlpha = a * (0.1 + 0.75 * f.hits / o.target); ctx.fillStyle = COLORS.c[f.cluster]; ctx.fill(); ctx.globalAlpha = a;
+                ctx.strokeStyle = COLORS.c[f.cluster]; ctx.lineWidth = 1.6; ctx.stroke();
             }
             if (i === hoverIdx || i === pinnedIdx) { ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(cx, cy, 10, 0, 2 * Math.PI); ctx.strokeStyle = COLORS.hi; ctx.lineWidth = 2.5; ctx.stroke(); }
             ctx.globalAlpha = 1;
@@ -575,7 +591,7 @@
             if (i != null) {
                 const w = canvas.parentElement.getBoundingClientRect(), f = info[i], o = result.options;
                 tip.style.display = 'block'; tip.style.left = e.clientX - w.left + 14 + 'px'; tip.style.top = e.clientY - w.top - 8 + 'px';
-                tip.textContent = allVillages[i].name + ' (' + allVillages[i].x + '|' + allVillages[i].y + ')' + (f.relic ? ' - relic' : '') + (f.cluster >= 0 ? ' - ' + CL_NAME[f.cluster] + ' +' + Math.min(o.cap, f.hits * o.bonus) + '%' : '');
+                tip.textContent = allVillages[i].name + ' (' + allVillages[i].x + '|' + allVillages[i].y + ')' + (f.relic ? ' - relic' : '') + (f.cluster >= 0 ? ' - ' + CL_NAME[f.cluster] + ': ' + f.hits + ' relic' + (f.hits === 1 ? '' : 's') + ' in range' : '');
             } else tip.style.display = 'none';
         });
         canvas.addEventListener('mouseleave', () => { tip.style.display = 'none'; if (hoverIdx != null) { hoverIdx = null; drawMap(); updateDetail(); } });
@@ -620,8 +636,8 @@
             allVillages = all.villages.sort((a, b) => a.name.localeCompare(b.name));
             groups = all.groups.filter((g) => g.id !== '0');
             $('relc_group').innerHTML = '<option value="0">All villages</option>' + groups.map((g) => '<option value="' + esc(g.id) + '">' + esc(g.name) + '</option>').join('');
-            for (const [k, id] of [['relics', 'relc_relics'], ['range', 'relc_range'], ['bonus', 'relc_bonus'], ['cap', 'relc_cap'], ['spread', 'relc_spread']]) if (saved[k] > 0) $(id).value = saved[k];
-            if (saved.aim === 'total') $('relc_aim').value = 'total';
+            for (const [k, id] of [['relics', 'relc_relics'], ['range', 'relc_range'], ['target', 'relc_target'], ['spread', 'relc_spread']]) if (saved[k] > 0) $(id).value = saved[k];
+            if (saved.aim === 'full') $('relc_aim').value = 'full';
             if (saved.group && groups.some((g) => g.id === saved.group)) $('relc_group').value = saved.group;
             ready = true; lock();
             msg(allVillages.length + ' villages and ' + groups.length + ' groups read.');
