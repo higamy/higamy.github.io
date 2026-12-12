@@ -103,6 +103,27 @@ Finds optimal "mint" (resource distribution) villages.
 - **Offline tests for the delivery scripts** live OUTSIDE the repo in `C:\Users\wshig\Documents\Will\Code\Web\TW\Deliveries\tests` (jsdom 24 installed there): `pages.js` reads the saved game pages in `..\`, `mock_game.js` is a fake game (production, buildings and transports overviews, world settings, `TribalWars.post` call), `pmst_test.js` tests mintSends.js (83 checks, including a fake `TWMap` for the map drawing and the during-mint mode), `compare_staging.js` runs optiMint2 against planStaging, `sim_mint.js [hours] [every] [packs%]` simulates a flag-booster window minute by minute with the script run every N minutes (direct / planMint / optiMint), `make_mock_page.js [map scale x0 y0]` writes a page to look at it in a browser (with a stand-in game map). The session scratchpad gets cleared between sessions, so do not keep test harnesses there. The earlier planner tests (mock with routes, halt and gap tests) were lost that way and would need rebuilding here.
 - `Scripts/Unapproved/deliveries.js`: `parseTradingRoutes()` (routes table on am_market) and `fetchVillageResources()` / `parseProductionOverview()` (production overview, selectors taken from the approved Resource Balancer copy in `resBalancerWH30.js`).
 
+## Relics (game mechanics; worlds from June 2026)
+
+Source: https://support.innogames.com/kb/TribalWars/en_DK/6055/Relics--All-you-need-to-know-June-2026-Worlds--Onwards (read Dec 2026)
+
+- A relic has a type (main stat), 2 random secondary stats (never the same twice), a quality and a range. Equipped in a village, it boosts that village and the player's own villages within its range.
+- **Qualities** (main / secondary / range): Shoddy +5% / +1% / 2, Sturdy +6% / +2% / 2, Enhanced +7% / +3% / 3, Superior +8% / +4% / 3, Renowned +10% / +5% / 4. "Max level" = Renowned. A "Perfect" secondary (1% chance per roll) is doubled.
+- **Stacking**: a village can benefit from several relics; each stat adds up, capped at 20% per stat. So two Renowned relics of the same type fill the cap and a third adds nothing.
+- **Limits**: at most 10 villages with an equipped relic (slots unlock; `#relic_slots .relic-slot` without `.locked` on `screen=relic_system&mode=overview`). Locked for 24h after equipping, and cannot be removed while the village's loyalty is below 100. Equip/move from the Treasury or the map management view.
+- **Offence types**: Greataxe (Axeman), Shortspear (Light Cavalry), Shortbow (Mounted Archer), Banner (Heavy Cavalry), Morningstar (Ram, building damage), Bonfire (Catapult). Unit types give "+X% offense and defense power".
+- **Getting relics**: starter choice (1 of 4), conquering villages (an equipped relic is captured; otherwise a new one by village size), up to 2 a day from battles/scavenging, upgrading 3 of the same type and quality into the next quality.
+- **Range geometry**: the KB does not say. The approved Twactics Relic Planner (script 1407, `dsen.innogamescdn.com/api/script/1407/2094.js`) uses a straight-line disc, range inclusive (`dx² + dy² <= r²`: 13 / 29 / 49 fields for range 2 / 3 / 4); our scripts do the same. Not checked in game.
+- Twactics Relic Planner reads villages from `overview_villages` (combined / buildings / prod, `group=0&page=-1`), inventory from the `RelicSystem.Inventory.init(...)` JSON in `screen=relic_system&mode=inventory`, and places relics greedily over the whole account (with diminishing returns), so its relics spread out rather than concentrating in one area.
+
+### relicClusters.js (Scripts/Unapproved, Dec 2026)
+
+- Finds the 2 areas where all relics (default 10 Renowned: range 4, +10%, cap 20%) equipped together help the most villages, for offence relics. Reads the production overview (as the delivery planner, shared request queue and stop-on-failure); optional group = the villages that count, relics may sit in any village.
+- A cluster = up to N relics in different villages, each within "spread" fields (default 2 x range) of another relic of the cluster. Cluster 2 is searched among villages cluster 1 does not reach (none counted in both, none hold a relic of both).
+- **Aim** (Will's ask was density): default "most villages at the full bonus" (villages at the cap first, total bonus as tie-break). "Most bonus in total" treats +10% in two villages the same as +20% in one, so it spreads relics in a thin chain: on the Nov 2026 villages (314) it gave 35 at 20% + 92 at 10% for cluster 1, against 67 at 20% + 15 below with the default (cluster 2: 60 + 6).
+- Search (`planRelicClusters`, between the `CLUSTER CORE` markers, pure): greedy growth from every possible relic village, then swap improvement on the best 12. Matches brute force on 80 small random cases; under 1 s for 314 villages.
+- Tests: `relic_test.js` in the offline tests folder (below); `node relic_test.js page` writes `relic_mock.html` (the script against the fake game) to look at in a browser.
+
 ## Church Optimizer (churchOptimizer.html)
 
 Finds minimum number of churches needed to provide religious coverage to all villages.
