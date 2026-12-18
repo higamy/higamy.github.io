@@ -43,6 +43,9 @@ label{cursor:pointer}
 .sec{margin-top:8px;font-weight:600}
 .sec .muted{font-weight:400}
 .zero{opacity:.4}
+.list{margin-top:18px}.listhead{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}.listhead h2{margin:0}
+#players button[aria-pressed=true]{background:var(--us);border-color:var(--us);color:#fff}
+.list textarea{width:100%;font:12px Consolas,monospace;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:6px;margin:6px 0;resize:vertical}
 .scroll{overflow:auto;max-height:620px}
 .wide{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
@@ -90,6 +93,11 @@ ul{margin:6px 0 0;padding-left:18px}
 <p class="muted">Select a heading to sort, or a village to find it on the map. "?" means no report has shown it.</p>
 <div class="bar"><input type="search" id="q" placeholder="Village, coordinates or player" aria-label="Filter attacked villages"><span class="muted" id="count"></span></div>
 <div class="scroll"><table id="targets"></table></div></section>
+
+<section class="card"><h2>Target lists</h2>
+<p class="muted" id="listsNote"></p>
+<div class="bar" id="players" role="group" aria-label="Filter the lists by player"></div>
+<div id="lists"></div></section>
 
 <section class="card"><h2>How to read this</h2><ul class="muted" id="notes"></ul></section>
 </main>
@@ -325,7 +333,7 @@ function targets() {
   $('targets').innerHTML = `<thead><tr>${COL.map((c, i) => `<th tabindex="0" data-c="${i}" class="${c[3] ? 'l' : ''}" aria-sort="${i === sort ? (dir > 0 ? 'ascending' : 'descending') : 'none'}">${c[0]}${i === sort ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>${rows.map(v => `<tr tabindex="0" data-v="${v.id}">${COL.map(c => { const x = c[1](v); return `<td class="${c[3] ? 'l' : ''}">${x === null ? '?' : c[2] ? c[2](v) : nf(x)}</td>`; }).join('')}</tr>`).join('')}</tbody>`;
 }
 function act(e) {
-  const h = e.target.closest('th'), r = e.target.closest('tr[data-v]');
+  const h = e.target.closest('th[data-c]'), r = e.target.closest('tr[data-v]');
   if (h) { const i = +h.dataset.c; dir = i === sort ? -dir : COL[i][3] ? 1 : -1; sort = i; targets(); }
   else if (r) {
     hot = byId.get(+r.dataset.v); view = {x: hot.x, y: hot.y, s: Math.max(view.s, 16)};
@@ -335,9 +343,67 @@ function act(e) {
 }
 $('targets').onclick = act; $('targets').onkeydown = e => { if (e.key === 'Enter') act(e); };
 $('q').oninput = targets;
+/* ---------- target lists ---------- */
+const STACK_MIN = 1000;  // farm space at home to count as stacked
+const DEF = [0, 1, 3, 5];  // spear, sword, scout, heavy cavalry
+function classify(v) {
+  const i = v.info, home = i.home && pop(i.home.troops), wiped = i.wiped || [];
+  if (!i.home) return null;
+  if (home >= STACK_MIN) return 'stacked';
+  if (home === 0 && !wiped.length) return 'empty';
+  return 'maybe';
+}
+const LISTS = [
+  ['stacked', 'Stacked', `${nf(STACK_MIN)} or more farm space at home after the latest attack that showed it. Largest first.`],
+  ['empty', 'Empty', 'Nothing at home after the latest attack that showed it, and no attack since has died there.'],
+  ['maybe', 'Maybe nearly empty, or anti-fang', `Under ${nf(STACK_MIN)} farm space at home, or empty and then a later attack died there (so something has been sent in since).`]
+];
+const picked = new Set();  // players to show; empty = everyone
+function playerButtons() {
+  const n = {}; for (const v of tv) if (classify(v)) n[v.owner] = (n[v.owner] || 0) + 1;
+  const names = Object.keys(n).sort((a, b) => n[b] - n[a]);
+  $('players').innerHTML = `<span class="muted">Players:</span><button data-p="" aria-pressed="${!picked.size}">All</button>` +
+    names.map(p => `<button data-p="${esc(p)}" aria-pressed="${picked.has(p)}">${esc(p)} (${n[p]})</button>`).join('');
+}
+$('players').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const p = b.dataset.p;
+  if (!p) picked.clear(); else if (picked.has(p)) picked.delete(p); else picked.add(p);
+  playerButtons(); lists();
+};
+async function copyText(text, area) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch (e) { area.focus(); area.select(); return document.execCommand('copy'); }
+}
+function lists() {
+  const groups = {}; for (const v of tv) { const c = classify(v); if (c && (!picked.size || picked.has(v.owner))) (groups[c] = groups[c] || []).push(v); }
+  const size = v => pop(v.info.home.troops);
+  groups.stacked && groups.stacked.sort((a, b) => size(b) - size(a));
+  const unknown = tv.filter(v => !classify(v));
+  $('listsNote').textContent = `Every attacked village, from the latest report that showed its troops at home. Troops sent in since then are not known.${unknown.length ? ` ${unknown.map(v => `${v.name} (${v.x}|${v.y})`).join(', ')}: no report has shown the troops at home.` : ''}`;
+  $('lists').innerHTML = LISTS.map(([key, title, help]) => {
+    const g = groups[key] || [];
+    const rows = g.map(v => {
+      const i = v.info, t = i.home.troops, def = DEF.reduce((s, k) => s + t[k] * D.pop[k], 0), w = i.wiped || [];
+      const units = t.map((n, k) => n ? `${nf(n)} ${UN[k].toLowerCase()}` : '').filter(Boolean).join(', ');
+      return `<tr data-v="${v.id}" tabindex="0"><td>${v.x}|${v.y}</td><td class="l">${esc(v.name)}</td><td class="l">${esc(v.owner)}</td><td>${nf(size(v))}</td><td>${nf(def)}</td><td class="l" style="white-space:normal;min-width:220px">${units || '–'}</td><td>${when(i.home.t)}</td><td class="l" style="white-space:normal">${w.length ? `${w.length} attack${w.length > 1 ? 's' : ''} died since: ${w.map(x => `${x.kind.toLowerCase()} ${nf(x.pop)} at ${x.t.slice(11, 16)}`).join(', ')}` : ''}</td></tr>`;
+    }).join('');
+    return `<div class="list"><div class="listhead"><h2>${title} (${g.length})</h2><button class="copy" ${g.length ? '' : 'disabled'}>Copy ${g.length} coordinates</button></div><p class="muted">${help}</p><textarea readonly rows="2" aria-label="${title} coordinates">${g.map(v => `${v.x}|${v.y}`).join(' ')}</textarea>` +
+      (g.length ? `<div class="wide"><table class="targetlist"><tr><th>Coords</th><th class="l">Village</th><th class="l">Owner</th><th>At home</th><th>Defensive</th><th class="l">Troops</th><th>As of</th><th class="l">Since then</th></tr>${rows}</table></div>` : '') + '</div>';
+  }).join('');
+  document.querySelectorAll('.targetlist').forEach(t => { t.onclick = act; t.onkeydown = e => { if (e.key === 'Enter') act(e); }; });
+  document.querySelectorAll('.list textarea').forEach(a => a.onfocus = () => a.select());
+  document.querySelectorAll('.list .copy').forEach(b => b.onclick = async () => {
+    const area = b.closest('.list').querySelector('textarea'), label = b.textContent;
+    b.textContent = await copyText(area.value, area) ? 'Copied' : 'Copy failed: select the box and copy';
+    setTimeout(() => { b.textContent = label; }, 1500);
+  });
+}
+playerButtons(); lists();
 $('notes').innerHTML = [
   'Troops at home are what was left after the latest attack that showed them, and can include support from other villages. Troops outside are those that were away when the village was scouted.',
   'Building levels include the latest attack\'s damage. Anything rebuilt or recruited since then is not shown.',
+  'Troops are counted in farm space. Defensive = spears, swords, scouts and heavy cavalry.',
   'Killed and lost figures are in farm space. Farm, HQ and wall figures in the two summary tables are levels destroyed; in the village list they are current known levels.',
   `In ${T.unknown} reports none of the attackers came back, so the game did not show the defender's troops. Enemy losses are therefore a minimum.`,
   'Attack types come from the label in each command\'s name.',

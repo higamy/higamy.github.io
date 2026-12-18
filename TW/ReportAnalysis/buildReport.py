@@ -78,6 +78,7 @@ def last_known(reports):
         if a["villageId"] not in sources:
             sources.append(a["villageId"])
         if d["troops"]:
+            t["wiped"] = []
             t["home"] = {"t": r["time"], "troops": as_list({u: n - d["losses"][u] for u, n in d["troops"].items()})}
             # The whole report, for the popup. What it scouted is already in the fields below.
             t["report"] = {
@@ -88,6 +89,9 @@ def last_known(reports):
                 "def": {"player": d["player"], "village": d["village"], "x": d["x"], "y": d["y"], "flag": d["flag"],
                         "buffs": d["buffs"], "troops": as_list(d["troops"]), "losses": as_list(d["losses"])},
             }
+        elif "home" in t:
+            # No attacker came back, so something at home beat this attack since troops were last seen.
+            t["wiped"].append({"t": r["time"], "kind": r["kind"], "pop": pop(a["troops"])})
         if e:
             # Scouted levels are already the levels after this attack's damage.
             # The game leaves out buildings at level 0.
