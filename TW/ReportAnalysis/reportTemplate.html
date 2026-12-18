@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TW attack summary</title>
+<style>
+:root{--bg:#1a1a2e;--card:#16213e;--text:#e6e6ea;--muted:#a3a9bd;--line:#33406a;--grid:#26345c;--us:#3987e5;--them:#e66767;--other:#4b5674;--ring:#fff;--fake:#75633f;--fang:#bd8d38;--nuke:#ffd88a;--btn:#0f3460}
+[data-theme=light]{--bg:#e3d5b8;--card:#fff8ee;--text:#3e2723;--muted:#6d5c4e;--line:#cdb68e;--grid:#eadfc6;--us:#2a78d6;--them:#e34948;--other:#cfc3aa;--ring:#241512;--fake:#d8b988;--fang:#b0742a;--nuke:#5c2e00;--btn:#f4e4c1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 'Segoe UI',Tahoma,Verdana,sans-serif}
+main{max-width:1280px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+h1{font-size:24px;margin:0 0 2px}
+h2{font-size:17px;margin:0 0 4px}
+p{margin:0}
+.muted{color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-top:16px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-top:16px}
+.tiles .card{margin:0;padding:12px 14px}
+.tiles b{display:block;font-size:25px;font-weight:600;line-height:1.25}
+.bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:10px 0}
+button,input[type=search]{font:inherit;color:var(--text);background:var(--btn);border:1px solid var(--line);border-radius:5px;padding:5px 11px}
+button{cursor:pointer;white-space:nowrap}
+:focus-visible{outline:2px solid var(--us);outline-offset:1px}
+label{cursor:pointer}
+.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+#mapwrap{position:relative;height:min(760px,80vh);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+#map{width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#map.drag{cursor:grabbing}
+.zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;gap:4px}
+.zoom button{width:34px;height:34px;padding:0;font-size:18px}
+#tip{position:fixed;z-index:9;pointer-events:none;background:var(--card);border:1px solid var(--muted);border-radius:6px;padding:10px 12px;box-shadow:0 6px 22px #0007;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow:auto;font-size:12.5px;display:none}
+#tip.touch{pointer-events:auto;max-height:70vh}
+.cols{display:flex;gap:14px;align-items:flex-start}
+.cols>div{min-width:0;max-width:540px}
+.rep{border-left:1px solid var(--line);padding-left:14px}
+.side{margin-top:8px;padding-top:6px;border-top:1px solid var(--line)}
+@media(max-width:1000px){#tip:not(.touch) .buffs{display:none}.cols{flex-direction:column;gap:8px}.rep{border-left:0;padding-left:0;border-top:2px solid var(--line);padding-top:8px}}
+#tip h3{font-size:14px;margin:0}
+.blds{display:grid;grid-template-columns:repeat(4,auto);gap:1px 14px;margin-top:3px}
+.blds span{display:flex;justify-content:space-between;gap:6px}
+.sec{margin-top:8px;font-weight:600}
+.sec .muted{font-weight:400}
+.zero{opacity:.4}
+.scroll{overflow:auto;max-height:620px}
+.wide{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:5px 9px;text-align:right;border-bottom:1px solid var(--grid);white-space:nowrap}
+th:first-child,td:first-child,th.l,td.l{text-align:left}
+th{color:var(--muted);font-weight:600}
+#tip table{width:auto;margin-top:7px}
+#tip td,#tip th{padding:2px 5px;font-size:12px}
+.scroll th{position:sticky;top:0;background:var(--card);cursor:pointer}
+#targets tbody tr{cursor:pointer}
+#targets tbody tr:hover{background:var(--grid)}
+input[type=search]{width:min(290px,100%)}
+#hours{width:100%;height:210px;display:block}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));column-gap:16px}
+.two .card{min-width:0}
+ul{margin:6px 0 0;padding-left:18px}
+@media(max-width:600px){#tip{padding:8px}#tip td,#tip th{padding:2px;font-size:10px;letter-spacing:-.2px}.blds{grid-template-columns:repeat(3,auto);font-size:11.5px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1 id="title"></h1><p class="muted" id="sub"></p></div><button id="theme">Light / dark</button></header>
+<div class="tiles" id="tiles"></div>
+
+<section class="card">
+<h2>Map</h2>
+<p class="muted">Hover over or tap a village for its last known troops and buildings, with the latest report that showed its troops at home. Scroll to zoom, drag to move.</p>
+<div class="bar"><span id="legend"></span>
+<label><input type="checkbox" id="fInfo"> Only villages in the reports</label>
+<label><input type="checkbox" id="fOther" checked> Other villages</label>
+<button id="vFront">Attacked area</button><button id="vAll">All tribes</button></div>
+<div id="mapwrap"><canvas id="map" role="img" aria-label="Map of the tribes' villages. The attacked villages are also listed in the table below."></canvas>
+<div class="zoom"><button id="zi" aria-label="Zoom in">+</button><button id="zo" aria-label="Zoom out">−</button></div></div>
+</section>
+
+<section class="card"><h2>Attacks landing per hour</h2><div class="bar" id="hlegend"></div><svg id="hours" role="img" aria-label="Attacks landing per hour, by type"></svg></section>
+
+<div class="two">
+<section class="card wide"><h2>By attack type</h2><table id="kinds"></table></section>
+<section class="card wide"><h2>By defender</h2><table id="defs"></table></section>
+</div>
+<section class="card wide"><h2>Troops lost</h2><table id="losses"></table></section>
+
+<section class="card"><h2>Attacked villages</h2>
+<p class="muted">Select a heading to sort, or a village to find it on the map. "?" means no report has shown it.</p>
+<div class="bar"><input type="search" id="q" placeholder="Village, coordinates or player" aria-label="Filter attacked villages"><span class="muted" id="count"></span></div>
+<div class="scroll"><table id="targets"></table></div></section>
+
+<section class="card"><h2>How to read this</h2><ul class="muted" id="notes"></ul></section>
+</main>
+<div id="tip"></div>
+<script>
+const D = /*DATA*/null;
+const $ = i => document.getElementById(i);
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const nf = n => Math.round(n).toLocaleString('en-GB');
+const short = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'm' : n >= 1e4 ? (n / 1e3).toFixed(0) + 'k' : nf(n);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const MON = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+const when = t => `${+t.slice(8, 10)} ${MON[+t.slice(5, 7) - 1]} ${t.slice(11, 16)}`;
+const UN = ['Spear', 'Sword', 'Axe', 'Scout', 'LC', 'HC', 'Ram', 'Cat', 'Paladin', 'Noble', 'Militia'];
+const BN = {main: 'HQ', barracks: 'Barracks', stable: 'Stable', garage: 'Workshop', watchtower: 'Watchtower', snob: 'Academy', smith: 'Smithy', place: 'Rally point', statue: 'Statue', market: 'Market', wood: 'Timber', stone: 'Clay', iron: 'Iron', farm: 'Farm', storage: 'Warehouse', hide: 'Hiding place', wall: 'Wall'};
+const SIDE = ['us', 'them'];
+const pop = t => t ? t.reduce((s, n, i) => s + n * D.pop[i], 0) : null;
+const V = D.villages.map(([id, name, x, y, o, points]) => ({id, name, x, y, points, owner: D.owners[o][0], side: D.owners[o][1], tribe: D.owners[o][2], info: D.info[id]}));
+const byId = new Map(V.map(v => [v.id, v]));
+const tv = V.filter(v => v.info && v.info.hits);
+const T = D.total;
+const swatch = v => `<span class="sw" style="background:var(--${v})"></span>`;
+try { if (localStorage.getItem('tw-tools-theme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}
+
+/* ---------- headline ---------- */
+$('title').textContent = `${D.attacker} vs ${D.tribes[1]}`;
+$('sub').textContent = `${D.world}, ${when(D.start)} to ${when(D.end)} (server time), from ${nf(T.n)} reports`;
+document.title = $('title').textContent + ' – attack summary';
+const fakes = (D.byKind.Fake || {n: 0}).n;
+const empty = tv.filter(v => v.info.home && pop(v.info.home.troops) === 0).length;
+$('tiles').innerHTML = [
+  [nf(T.n), 'attacks', `on ${nf(T.villages)} villages`],
+  [nf(T.n - fakes), 'real attacks', `plus ${nf(fakes)} fakes`],
+  [short(T.killedPop), 'enemy farm space killed', `not shown in ${T.unknown} reports`],
+  [short(T.lostPop), 'own farm space lost', `of ${short(T.sentPop)} sent`],
+  [nf(T.dmg.farm || 0), 'farm levels destroyed', `plus ${nf(T.dmg.main || 0)} HQ, ${nf(T.dmg.wall || 0)} wall`],
+  [nf(empty), 'villages last seen empty', 'no troops at home'],
+  [short(T.haul), 'resources hauled', '']
+].map(([a, b, c]) => `<div class="card"><b>${a}</b>${b}<div class="muted">${c}</div></div>`).join('');
+
+/* ---------- village details ---------- */
+function troopTable(rows) {
+  const use = UN.map((_, i) => i).filter(i => (i < 8 && innerWidth > 600) || rows.some(r => r[1] && r[1][i]));
+  const cells = t => t
+    ? use.map(i => `<td class="${t[i] ? '' : 'zero'}">${nf(t[i])}</td>`).join('') + `<td>${nf(pop(t))}</td>`
+    : `<td colspan="${use.length + 1}" class="l muted">not known</td>`;
+  return `<table><tr><th></th>${use.map(i => `<th>${UN[i]}</th>`).join('')}<th>${innerWidth > 600 ? 'Farm space' : 'Total'}</th></tr>` +
+    rows.map(([label, t, time]) => `<tr><td>${label}${time ? `<br><span class="muted">${when(time)}</span>` : ''}</td>${cells(t)}</tr>`).join('') + '</table>';
+}
+function reportPanel(r) {
+  const side = (label, s) => `<div class="side"><b>${label}:</b> ${esc(s.player)}, ${esc(s.village)} (${s.x}|${s.y})${troopTable([['Quantity', s.troops], ['Losses', s.losses]])}${s.flag ? `<div>Flag: ${esc(s.flag)}</div>` : ''}${s.buffs.length ? `<div class="muted buffs">${s.buffs.map(esc).join('; ')}</div>` : ''}</div>`;
+  const label = r.title.match(/ - \((.*)\)$/);
+  return `<h3>Latest report showing troops at home</h3><div class="muted">${when(r.t)}${label ? `, ${esc(label[1])}` : ''}</div>
+<div style="margin-top:4px"><b>${esc(r[r.winner === 'attacker' ? 'att' : 'def'].player)} won.</b> Luck ${r.luck}%, morale ${r.morale}%${r.night ? ', night bonus for the defender' : ''}</div>` +
+    side('Attacker', r.att) + side('Defender', r.def) +
+    (r.damage.length || r.haul ? '<div class="side">' + r.damage.map(d => `<div>${d.by === 'rams' ? 'Rams' : 'Catapults'}: ${esc(d.building)} from level ${d.from} to ${d.to}</div>`).join('') +
+      (r.haul ? `<div>Haul: ${nf(r.haul.wood)} wood, ${nf(r.haul.stone)} clay, ${nf(r.haul.iron)} iron (${nf(r.haul.total)} of ${nf(r.haul.capacity)})</div>` : '') + '</div>' : '') +
+    (r.scouted ? '' : '<div class="muted">No scouts returned, so it has no building or resource information.</div>');
+}
+function details(v) {
+  const i = v.info, left = summaryPanel(v);
+  if (i && i.report) return `<div class="cols"><div>${left}</div><div class="rep">${reportPanel(i.report)}</div></div>`;
+  return left + (i && i.hits ? '<div class="sec muted">No report has shown the troops at home</div>' : '');
+}
+function summaryPanel(v) {
+  const i = v.info;
+  let h = `<h3>${esc(v.name)} (${v.x}|${v.y}) K${Math.floor(v.y / 100)}${Math.floor(v.x / 100)}</h3><div class="muted">${swatch(SIDE[v.side] || 'other')}${esc(v.owner)}, ${esc(v.tribe)}, ${nf(v.points)} points</div>`;
+  if (!i) return h + '<div class="sec muted">Not in any report</div>';
+  if (i.hits) {
+    h += `<div style="margin-top:6px">Attacked ${i.hits} time${i.hits > 1 ? 's' : ''} (${D.kinds.filter(k => i.kinds[k]).map(k => `${i.kinds[k]} ${k.toLowerCase()}`).join(', ')}), last ${when(i.last)}</div>`;
+    if (i.owner !== v.owner) h += `<div>Owned by ${esc(i.owner)} when last attacked</div>`;
+    h += troopTable([['At home', i.home && i.home.troops, i.home && i.home.t], ['Outside', i.out && i.out.troops, i.out && i.out.t]]);
+    if (!i.home || i.home.t < i.last) h += '<div class="muted">No troops came back from the latest attack, so it has no new troop numbers.</div>';
+    h += i.build
+      ? `<div class="sec">Buildings <span class="muted">${when(i.build.t)}${i.build.damagedSince ? `, damage added ${when(i.build.damagedSince)}` : ''}</span></div><div class="blds">${D.buildings.filter(b => b in i.build.levels).map(b => `<span class="${i.build.levels[b] ? '' : 'zero'}">${BN[b]} <b>${i.build.levels[b]}</b></span>`).join('')}</div>`
+      : '<div class="sec muted">Buildings not scouted</div>';
+    if (i.res) h += `<div style="margin-top:6px">Resources: ${nf(i.res.wood)} wood, ${nf(i.res.stone)} clay, ${nf(i.res.iron)} iron <span class="muted">${when(i.res.t)}</span></div>`;
+    if (i.relic) h += `<div>Relic: ${esc(i.relic)}</div>`;
+  }
+  if (i.sent) {
+    const to = byId.get(i.sent.to);
+    h += `<div class="sec">Last attack sent: ${i.sent.kind.toLowerCase()}${to ? ` to ${esc(to.name)} (${to.x}|${to.y})` : ''} <span class="muted">${when(i.sent.t)}</span></div>` + troopTable([['Sent', i.sent.troops], ['Survived', i.sent.left]]);
+    if (i.sentCount > 1) h += `<div class="muted">${i.sentCount} attacks sent from here in total</div>`;
+    if (!i.hits) h += '<div class="muted">The reports do not show its other troops or its buildings.</div>';
+  }
+  return h;
+}
+const tip = $('tip');
+function showTip(html, x, y) {
+  tip.innerHTML = html; tip.style.display = 'block';
+  const r = tip.getBoundingClientRect();
+  let left = x + 16, top = y + 16;
+  if (left + r.width > innerWidth - 8) left = x - r.width - 16;
+  if (top + r.height > innerHeight - 8) top = innerHeight - r.height - 8;
+  tip.style.left = Math.max(8, left) + 'px'; tip.style.top = Math.max(8, top) + 'px';
+}
+const hideTip = () => { tip.style.display = 'none'; };
+
+/* ---------- map ---------- */
+const cv = $('map'), cx = cv.getContext('2d');
+let W, H, view = {x: 500, y: 500, s: 3}, hot = null, minS = 1, queued = false;
+$('legend').innerHTML = [D.tribes[0], D.redTribes.join(', ')].map((t, i) => `${swatch(SIDE[i])}${esc(t)} &nbsp; `).join('') + swatch('other') + 'Other &nbsp; <span class="sw" style="border:2px solid var(--ring)"></span>In the reports';
+const sx = x => (x - view.x) * view.s + W / 2, sy = y => (y - view.y) * view.s + H / 2;
+const visible = v => !$('fInfo').checked || v.info;
+function gridLines(step, colour) {
+  cx.strokeStyle = colour; cx.lineWidth = 1; cx.beginPath();
+  for (let k = 0; k <= 1000; k += step) {
+    const a = sx(k) - view.s / 2, b = sy(k) - view.s / 2;
+    cx.moveTo(a, 0); cx.lineTo(a, H); cx.moveTo(0, b); cx.lineTo(W, b);
+  }
+  cx.stroke();
+}
+function draw() {
+  const c = {}; for (const n of ['us', 'them', 'other', 'ring', 'grid', 'line', 'muted', 'card']) c[n] = css('--' + n);
+  const s = view.s, colour = v => c[SIDE[v.side] || 'other'];
+  const on = v => { const a = sx(v.x), b = sy(v.y); return a > -20 && b > -20 && a < W + 20 && b < H + 20; };
+  const square = (x, y, z) => cx.fillRect(sx(x) - z / 2, sy(y) - z / 2, z, z);
+  cx.fillStyle = c.card; cx.fillRect(0, 0, W, H);
+  if (s > 9) gridLines(5, c.grid);
+  gridLines(100, c.line);
+  const z = Math.max(1.6, s * .86), z2 = Math.max(4, z);
+  if ($('fOther').checked) { cx.fillStyle = c.other; for (let i = 0; i < D.others.length; i += 2) square(D.others[i], D.others[i + 1], Math.max(1, z * .6)); }
+  cx.globalAlpha = .6;
+  for (const v of V) if (!v.info && visible(v) && on(v)) { cx.fillStyle = colour(v); square(v.x, v.y, z); }
+  cx.globalAlpha = 1; cx.strokeStyle = c.ring; cx.lineWidth = Math.max(.8, Math.min(2, s / 6));
+  for (const v of V) if (v.info && on(v)) { cx.fillStyle = colour(v); square(v.x, v.y, z2); cx.strokeRect(sx(v.x) - z2 / 2, sy(v.y) - z2 / 2, z2, z2); }
+  if (hot) {
+    const links = hot.info ? (hot.info.from || []).concat(hot.info.sent ? [hot.info.sent.to] : []) : [];
+    cx.globalAlpha = .6; cx.lineWidth = 1.2; cx.beginPath();
+    for (const id of links) { const f = byId.get(id); if (f) { cx.moveTo(sx(hot.x), sy(hot.y)); cx.lineTo(sx(f.x), sy(f.y)); } }
+    cx.stroke(); cx.globalAlpha = 1; cx.lineWidth = 2.5;
+    const q = Math.max(12, z2 + 6); cx.strokeRect(sx(hot.x) - q / 2, sy(hot.y) - q / 2, q, q);
+  }
+  cx.fillStyle = c.muted; cx.font = '12px Segoe UI,sans-serif';
+  for (let a = 0; a < 10; a++) for (let b = 0; b < 10; b++) {
+    const l = sx(a * 100) - s / 2, t = sy(b * 100) - s / 2;
+    if (l + 100 * s > 30 && l < W && t + 100 * s > 20 && t < H) cx.fillText('K' + b + a, Math.max(l, 0) + 5, Math.max(t, 0) + 15);
+  }
+}
+const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } };
+function fit(b) { view = {x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, s: Math.min(W / (b[2] - b[0]), H / (b[3] - b[1]))}; redraw(); }
+function fitTargets() { const x = tv.map(v => v.x), y = tv.map(v => v.y); fit([Math.min(...x) - 4, Math.min(...y) - 4, Math.max(...x) + 4, Math.max(...y) + 4]); }
+function size() {
+  const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1;
+  W = r.width; H = r.height; cv.width = W * d; cv.height = H * d; cx.setTransform(d, 0, 0, d, 0, 0);
+  minS = Math.min(W, H) / (Math.max(D.box[2] - D.box[0], D.box[3] - D.box[1]) * 1.6); redraw();
+}
+function zoom(f, px = W / 2, py = H / 2) {
+  const s = Math.min(60, Math.max(minS, view.s * f)), gx = (px - W / 2) / view.s + view.x, gy = (py - H / 2) / view.s + view.y;
+  view = {s, x: gx - (px - W / 2) / s, y: gy - (py - H / 2) / s}; redraw();
+}
+function pick(px, py) {
+  let best = null, bd = Math.max(7, view.s * .6) ** 2;
+  for (const v of V) if (visible(v)) { const d = (sx(v.x) - px) ** 2 + (sy(v.y) - py) ** 2; if (d < bd) { bd = d; best = v; } }
+  return best;
+}
+function hover(e) {
+  const r = cv.getBoundingClientRect(), v = pick(e.clientX - r.left, e.clientY - r.top);
+  if (v !== hot) { hot = v; redraw(); }
+  tip.classList.toggle('touch', e.pointerType === 'touch');
+  if (v) showTip(details(v), e.clientX, e.clientY); else hideTip();
+}
+const ptr = new Map(); let moved = 0, pinch = 0;
+cv.addEventListener('pointerdown', e => { ptr.set(e.pointerId, e); cv.setPointerCapture(e.pointerId); moved = 0; pinch = 0; });
+cv.addEventListener('pointermove', e => {
+  const p = ptr.get(e.pointerId); if (!p) return hover(e);
+  const dx = e.clientX - p.clientX, dy = e.clientY - p.clientY; ptr.set(e.pointerId, e);
+  moved += Math.abs(dx) + Math.abs(dy);
+  if (ptr.size === 1 && moved > 4) { view.x -= dx / view.s; view.y -= dy / view.s; hideTip(); cv.classList.add('drag'); redraw(); }
+  if (ptr.size === 2) {
+    const [a, b] = [...ptr.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), r = cv.getBoundingClientRect();
+    if (pinch) zoom(d / pinch, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top);
+    pinch = d; moved = 99; hideTip();
+  }
+});
+const release = e => { if (ptr.delete(e.pointerId)) { cv.classList.remove('drag'); pinch = 0; if (moved <= 4 && e.type === 'pointerup') hover(e); } };
+cv.addEventListener('pointerup', release); cv.addEventListener('pointercancel', release);
+cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !ptr.size) { hot = null; hideTip(); redraw(); } });
+cv.addEventListener('wheel', e => { e.preventDefault(); const r = cv.getBoundingClientRect(); zoom(Math.exp(-e.deltaY * .0015), e.clientX - r.left, e.clientY - r.top); hover(e); }, {passive: false});
+addEventListener('scroll', hideTip, {passive: true});
+$('zi').onclick = () => zoom(1.5); $('zo').onclick = () => zoom(1 / 1.5);
+$('fInfo').onchange = $('fOther').onchange = redraw;
+$('vAll').onclick = () => fit(D.box); $('vFront').onclick = fitTargets;
+
+/* ---------- hourly chart ---------- */
+const SERIES = [['Nuke (including half)', 'nuke', ['Nuke', 'Half nuke']], ['Fang', 'fang', ['Fang']], [D.byKind.Unlabelled ? 'Fake or unlabelled' : 'Fake', 'fake', ['Fake', 'Unlabelled']]];
+$('hlegend').innerHTML = SERIES.map(([n, c]) => `<span>${swatch(c)}${n}</span>`).join('');
+function hours() {
+  const svg = $('hours'), w = svg.clientWidth, h = 210, l = 34, b = 24, t0 = Date.parse(D.start.slice(0, 13) + ':00Z');
+  const n = Math.round((Date.parse(D.end.slice(0, 13) + ':00Z') - t0) / 36e5) + 1;
+  const rows = [...Array(n)].map((_, i) => { const k = new Date(t0 + i * 36e5).toISOString().slice(0, 13), c = D.hours[k] || {}; return {k, v: SERIES.map(s => s[2].reduce((a, q) => a + (c[q] || 0), 0))}; });
+  const top = Math.max(...rows.map(r => r.v.reduce((a, q) => a + q))), step = [5, 10, 20, 25, 50, 100, 200].find(s => top / s <= 4.5) || 500;
+  const max = Math.ceil(top / step) * step, y = v => h - b - v / max * (h - b - 10), bw = (w - l) / n, every = [1, 2, 3, 6, 12, 24].find(e => e * bw > 46) || 48;
+  let o = '';
+  for (let v = 0; v <= max; v += step) o += `<line x1="${l}" x2="${w}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${l - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v}</text>`;
+  rows.forEach((r, i) => {
+    let a = 0;
+    r.v.forEach((v, j) => { if (v) { o += `<rect x="${l + i * bw + 1}" width="${Math.max(1, bw - 2)}" y="${y(a + v)}" height="${Math.max(1, y(a) - y(a + v) - (a ? 1.5 : 0))}" rx="1.5" fill="var(--${SERIES[j][1]})"/>`; a += v; } });
+    const hr = +r.k.slice(11);
+    if (hr % every === 0) o += `<text x="${l + i * bw + 1}" y="${h - 7}" font-size="11" fill="var(--muted)">${hr ? String(hr).padStart(2, '0') + ':00' : when(r.k + ':00').slice(0, -6)}</text>`;
+    o += `<rect data-i="${i}" x="${l + i * bw}" width="${bw}" y="0" height="${h - b}" fill="transparent"/>`;
+  });
+  svg.innerHTML = o;
+  svg.onpointermove = e => {
+    const i = e.target.dataset.i; if (i === undefined) return hideTip();
+    showTip(`<h3>${when(rows[i].k + ':00')}</h3>${SERIES.map((s, j) => `<div>${swatch(s[1])}${s[0]}: <b>${rows[i].v[j]}</b></div>`).join('')}`, e.clientX, e.clientY);
+  };
+  svg.onpointerleave = hideTip;
+}
+
+/* ---------- tables ---------- */
+function summary(id, first, o, keys) {
+  $(id).innerHTML = `<tr><th>${first}</th><th>Attacks</th><th>Villages</th><th>Killed</th><th>Own lost</th><th>Farm</th><th>HQ</th><th>Wall</th></tr>` + keys.filter(k => o[k]).map(k => {
+    const t = o[k];
+    return `<tr><td>${esc(k)}</td>${[t.n, t.villages, t.killedPop, t.lostPop, t.dmg.farm || 0, t.dmg.main || 0, t.dmg.wall || 0].map(n => `<td>${nf(n)}</td>`).join('')}</tr>`;
+  }).join('');
+}
+summary('kinds', 'Type', D.byKind, D.kinds);
+summary('defs', 'Player', D.byDefender, Object.keys(D.byDefender).sort((a, b) => D.byDefender[b].n - D.byDefender[a].n));
+$('losses').innerHTML = `<tr><th></th>${UN.map(u => `<th>${u}</th>`).join('')}<th>Farm space</th></tr>` + [[D.attacker + ' (attacker)', T.lost], [D.tribes[1] + ' (defender)', T.killed]].map(([n, t]) => `<tr><td>${esc(n)}</td>${t.map(x => `<td>${nf(x)}</td>`).join('')}<td>${nf(pop(t))}</td></tr>`).join('');
+
+const level = b => v => v.info.build && b in v.info.build.levels ? v.info.build.levels[b] : null;
+// [heading, sort value, display, is text]
+const COL = [['Village', v => v.name, v => `${esc(v.name)} (${v.x}|${v.y})`, 1], ['Owner', v => v.owner, v => esc(v.owner), 1], ['Attacks', v => v.info.hits], ['Last attack', v => v.info.last, v => when(v.info.last)],
+  ['Troops at home', v => v.info.home ? pop(v.info.home.troops) : null], ['Troops outside', v => v.info.out ? pop(v.info.out.troops) : null], ['Killed', v => v.info.killed], ['Own lost', v => v.info.lost],
+  ['Farm', level('farm')], ['HQ', level('main')], ['Wall', level('wall')], ['Points', v => v.points]];
+let sort = 3, dir = -1;
+function targets() {
+  const q = $('q').value.trim().toLowerCase(), f = COL[sort][1];
+  const rows = tv.filter(v => `${v.name} ${v.x}|${v.y} ${v.owner}`.toLowerCase().includes(q))
+    .sort((a, b) => { const x = f(a), y = f(b); return x === y ? 0 : x === null ? 1 : y === null ? -1 : (x > y ? 1 : -1) * dir; });
+  $('count').textContent = `${rows.length} of ${tv.length} villages. Troops are in farm space.`;
+  $('targets').innerHTML = `<thead><tr>${COL.map((c, i) => `<th tabindex="0" data-c="${i}" class="${c[3] ? 'l' : ''}" aria-sort="${i === sort ? (dir > 0 ? 'ascending' : 'descending') : 'none'}">${c[0]}${i === sort ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>${rows.map(v => `<tr tabindex="0" data-v="${v.id}">${COL.map(c => { const x = c[1](v); return `<td class="${c[3] ? 'l' : ''}">${x === null ? '?' : c[2] ? c[2](v) : nf(x)}</td>`; }).join('')}</tr>`).join('')}</tbody>`;
+}
+function act(e) {
+  const h = e.target.closest('th'), r = e.target.closest('tr[data-v]');
+  if (h) { const i = +h.dataset.c; dir = i === sort ? -dir : COL[i][3] ? 1 : -1; sort = i; targets(); }
+  else if (r) {
+    hot = byId.get(+r.dataset.v); view = {x: hot.x, y: hot.y, s: Math.max(view.s, 16)};
+    $('mapwrap').scrollIntoView({block: 'center'}); redraw();
+    setTimeout(() => { const b = cv.getBoundingClientRect(); showTip(details(hot), b.left + W / 2, b.top + H / 2); }, 150);
+  }
+}
+$('targets').onclick = act; $('targets').onkeydown = e => { if (e.key === 'Enter') act(e); };
+$('q').oninput = targets;
+$('notes').innerHTML = [
+  'Troops at home are what was left after the latest attack that showed them, and can include support from other villages. Troops outside are those that were away when the village was scouted.',
+  'Building levels include the latest attack\'s damage. Anything rebuilt or recruited since then is not shown.',
+  'Killed and lost figures are in farm space. Farm, HQ and wall figures in the two summary tables are levels destroyed; in the village list they are current known levels.',
+  `In ${T.unknown} reports none of the attackers came back, so the game did not show the defender's troops. Enemy losses are therefore a minimum.`,
+  'Attack types come from the label in each command\'s name.',
+  `Village owners and points come from the game's world data, downloaded ${when(D.mapTime)} (local time). Colours show the tribe each village is in now.`
+].map(t => `<li>${esc(t)}</li>`).join('');
+$('theme').onclick = () => {
+  const r = document.documentElement, light = r.dataset.theme === 'light';
+  if (light) delete r.dataset.theme; else r.dataset.theme = 'light';
+  try { localStorage.setItem('tw-tools-theme', light ? 'dark' : 'light'); } catch (e) {}
+  redraw();
+};
+size(); fit(D.box); hours(); targets();
+addEventListener('resize', () => { size(); hours(); });
+</script>
+</body>
+</html>

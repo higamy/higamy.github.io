@@ -21,6 +21,7 @@ TW/
   upgradeFlags.js        - Upgrade flag script
   Data/                  - Tribe/player statistics by server and world
   Scripts/               - In-game scripts (Approved/ and Unapproved/)
+  ReportAnalysis/        - Public battle reports saved as data, and an HTML attack summary with a map
 ```
 
 ## Shared Stylesheet: tw-tools.css
@@ -125,6 +126,17 @@ Source: https://support.innogames.com/kb/TribalWars/en_DK/6055/Relics--All-you-n
 - Search (`planRelicClusters`, between the `CLUSTER CORE` markers, pure): greedy growth from every possible relic village plus "the N villages nearest to each village" as starts, then swap improvement on the best 12. Matches brute force on 80 small random cases (both aims); under 1 s for 314 villages.
 - Map: villages at the target filled, fewer than the target ringed with a fill that gets stronger with more relics in range, relic villages as stars with range circles.
 - Tests: `relic_test.js` in the offline tests folder (below); `node relic_test.js page` writes `relic_mock.html` (the script against the fake game) to look at in a browser.
+
+## Report Analysis (ReportAnalysis/, Dec 2026)
+
+- `python fetchReports.py en158 list.txt` reads any text containing report IDs, downloads the ones not saved yet and adds them to `<world>_reports.json` (keyed by report ID, one report per line). `--reparse` with `--html DIR` parses kept pages again. Anything it cannot read is listed as FAILED rather than guessed.
+- `python buildReport.py en158` writes `<world>_summary.html` (self-contained) from that file, `reportTemplate.html` and the world data. Edit the template, not the summary. The attacking tribe is blue and the defending tribe red; `ENEMY_ALLIES` in `buildReport.py` lists further tribes to draw in red (en158: Jim Jam Ninjaz, tag Jam).
+- **Public reports**: `https://<world>.tribalwars.net/public_report/<32 hex id>`, no login needed. 779 fetched one at a time at about 3 a second without trouble.
+- **Report format**: resources of 0 and buildings at level 0 are left out, so missing means 0 when there is an espionage section. Scouted building levels are the levels after that attack's damage. If no attacker returns, defender troops are hidden, unless at least 1/3 of the defenders were killed.
+- "Last known troops" at home = defender quantity minus losses in the latest report that shows them; this can include support from other villages.
+- Will's command names carry the attack type: NUKE, HALF NUKE, FANG (light cavalry and catapults), FAKE.
+- **World data** (https://forum.tribalwars.us/index.php?threads/world-data.5996/), download at most once an hour; fields are comma-separated and URL-encoded: `/map/village.txt` (id, name, x, y, player id, points, rank), `/map/player.txt` (id, name, tribe id, villages, points, rank), `/map/ally.txt` (id, name, tag, members, villages, points, all points, rank), `/map/conquer.txt` (village id, unix time, new owner, old owner), `/map/kill_att.txt`, `kill_def`, `kill_all` (rank, id, score; add `_tribe` for tribes).
+- **Farm space**: spear, sword, axe 1; scout 2; light cavalry 4; heavy cavalry 6; ram 5; catapult 8; paladin 10; noble 100; militia 0.
 
 ## Church Optimizer (churchOptimizer.html)
 
