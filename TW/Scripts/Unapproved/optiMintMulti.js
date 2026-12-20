@@ -179,20 +179,9 @@ function getDataIncoming(groupId) {
                         const t = (new DOMParser).parseFromString(e, "text/html");
                         let a = Array.from($(t).find(".row_a, .row_b"));
                         for (let e = 0; e < a.length; e++) {
-                            let t = "";
-                            t = "desktop" == game_data.device ? extractSingleCoord(a[e].children[5].innerText, 0) : extractSingleCoord(a[e].children[3].innerText, 1);
-                            let so = "desktop" == game_data.device ? extractSingleCoord(a[e].children[3].innerText, 0) : extractSingleCoord(a[e].children[2].innerText, 1);
-                            let me = "desktop" == game_data.device ? toInt(a[e].children[7].innerText) : toInt(a[e].children[5].innerText);
-                            let n = toInt($(a[e]).find(".wood").parent().text())
-                                , o = toInt($(a[e]).find(".stone").parent().text())
-                                , r = toInt($(a[e]).find(".iron").parent().text())
-                                , l = { // stored by destination coord
-                                scoord: so,
-                                wood: n = 1 == Number.isNaN(n) ? 0 : n,
-                                stone: o = 1 == Number.isNaN(o) ? 0 : o,
-                                iron: r = 1 == Number.isNaN(r) ? 0 : r,
-                                merchants: me,
-                            };
+                            const parsed = parseTransportRow(a[e]);
+                            if (!parsed) continue;
+                            const t = parsed.dest, l = parsed.entry;   // stored by destination coord
                             if (s.has(t)) {
                                 let e = s.get(t);
                                 e.push(l);
@@ -220,6 +209,37 @@ function getDataIncoming(groupId) {
             }(r)
         }
     )
+}
+
+// One row of the transports overview -> {dest, entry: {scoord, wood, stone, iron, merchants}}, or null.
+// The layout of this page was never checked, so no fixed cell numbers: origin and destination are the first two coords
+// in the row, and the merchants are worked out from the resources. (optiMint2 read merchants from the 8th cell; if that
+// is the arrival time, "18:12:34" would count as 181,234 merchants and the village would be skipped.)
+function parseTransportRow(row) {
+    const coords = row.textContent.match(/\d{1,3}\|\d{1,3}/g) || [];
+    if (coords.length < 2) return null;
+    const wood = resAfterIcon(row, "wood"), stone = resAfterIcon(row, "stone"), iron = resAfterIcon(row, "iron");
+    return {dest: coords[1], entry: {scoord: coords[0], wood, stone, iron, merchants: Math.ceil((wood + stone + iron) / 1000)}};
+}
+
+// The amount next to a resource icon in a transports row: the first number after the icon, whether the icons share
+// one cell ("12.000 13.000 5.000") or each has its own. 0 when the row has no such icon.
+function resAfterIcon(row, type) {
+    const icon = row.querySelector("." + type);
+    if (!icon) return 0;
+    const own = icon.textContent.match(/\d[\d.,]*/);   // the amount inside the element itself: <span class="wood">12.000</span>
+    if (own) return toInt(own[0]);
+    // The text after the icon up to the next resource icon. Thousands come as 26<span class="grey">.</span>313,
+    // so the pieces are joined before the number is read.
+    let after = "";
+    for (let n = icon.nextSibling; n; n = n.nextSibling) {
+        if (n.nodeType === 1 && n.classList && (n.classList.contains("wood") || n.classList.contains("stone") || n.classList.contains("iron"))) break;
+        after += n.textContent || "";
+    }
+    const next = after.match(/\d[\d.,]*/);
+    if (next) return toInt(next[0]);
+    const m = (icon.parentNode ? icon.parentNode.textContent : "").match(/\d[\d.,]*/);
+    return m ? toInt(m[0]) : 0;
 }
 
 function httpGet(e) {
@@ -405,6 +425,8 @@ function allocateTraders(villages, centralVillage, allRoutes) {
 var omSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 var directOnly = false;      // "send direct to the mint only": no relays through nearer villages
 var mintIdSet = new Set();   // ids of all mint villages of the current run
+var omUnassigned = [];       // villages in none of the chosen groups (shown in the "not sent" list)
+var omLastRun = null;        // what the last run read and decided, for the debug report
 
 let beforeMap = new Map;
 let afterMap = new Map;
@@ -451,6 +473,7 @@ async function start(rows) {
 
     // Each village feeds one mint: the nearest of the mints whose group it is in. Mint villages never send.
     const clusters = mints.map(m => [m]);
+    omUnassigned = [];
     for (const v of all.list_production) {
         if (mintIdSet.has(v.id)) continue;
         let best = -1, bestD = Infinity;
@@ -460,6 +483,7 @@ async function start(rows) {
             if (d < bestD) { bestD = d; best = k; }
         });
         if (best >= 0) clusters[best].push(v);
+        else { v.notSent = "not in any of the chosen groups"; v.sentUnits = 0; omUnassigned.push(v); }
     }
 
     let allRoutes = [], villagesData = [];
@@ -484,6 +508,7 @@ async function start(rows) {
 
     drawRoutes(allRoutes, mintIdSet, villagesData);
     let e = generateLaunchList(villagesData, allRoutes, transport);
+    omLastRun = {rows, memberOf, transport, villagesData, launches: e, total: all.list_production.length};
     await createTable(e, null, villagesData, null);
 }
 
@@ -714,12 +739,16 @@ function generateLaunchList(villagesData, routes, transport) {
     addTransportToVillageTotal(villagesData,transport);
     let x = []; // single trades
     villagesData.forEach((village) => {
+        village.sentUnits = 0;
+        village.notSent = null;
+        const notes = [];   // why a route was not used, for the "not sent" list
         // get min distribution multiplier
         let max = village.merchants;
         let res = [village.wood, village.stone, village.iron].map((e,i)=>Math.max(0,e-village.capacity*(whReserve/100)));
         let res_multiplier = res.map((x, i) => parseInt(x / [28, 30, 25][i]));
         res_multiplier.push(parseInt(max * 1000 / 83));
         let multiplier = Math.min(...res_multiplier);
+        const startMultiplier = multiplier;
         //filter best routes first.
         village.routes = village.routes.filter(r => r.merchants > 0).sort((r1, r2) => r2.resPerH - r1.resPerH);
         village.routes.forEach(route => {
@@ -731,6 +760,7 @@ function generateLaunchList(villagesData, routes, transport) {
             let ttod = typeof ttoD != 'undefined' ? ttoD.filter(t => t.scoord == route.scoord).reduce((sum, t) => sum + merchantsOf(t), 0) : 0;
             let ttos = typeof ttoS != 'undefined' ? ttoS.filter(t => t.scoord == route.dcoord).reduce((sum, t) => sum + merchantsOf(t), 0) : 0;
             let freeMerchants = route.merchants - ttod - ttos;
+            if (freeMerchants <= 0 && multiplier > 11) notes.push("its merchants for " + route.dcoord + " are all on the road (" + (ttod + ttos) + " counted)");
             if (freeMerchants > 0 && multiplier > 11) {
                 let rMulti = parseInt(freeMerchants * 1000 / 83)
                 let target = villMap.get(route.destination);
@@ -742,12 +772,16 @@ function generateLaunchList(villagesData, routes, transport) {
                 } else {
                     rMulti = Math.min(multiplier, rMulti,Math.min(...res_multiplier_target))
                 }
+                if (rMulti <= 11) notes.push(overflowProtection > 0 && Math.min(...res_multiplier_target) <= 11
+                    ? "overflow protection: " + route.dcoord + " is already " + overflowProtection + "% full"
+                    : "less than one merchant load left for " + route.dcoord);
                 if(rMulti > 11){
                 while (rMulti * 83 % 1000 < 900 && rMulti > 0) {
                     rMulti--;
                 }
                 let [c, m, u] = [28, 30, 25].map(x => x * rMulti);
                 multiplier -= rMulti;
+                village.sentUnits += rMulti;
                 route.merchants -= freeMerchants
                 x.push({
                     total_send: c + m + u,
@@ -771,6 +805,20 @@ function generateLaunchList(villagesData, routes, transport) {
                 }
             }
         })
+        if (village.sentUnits === 0 && !mintIdSet.has(village.id)) {
+            const what = ["wood", "clay", "iron"];
+            const reserveNote = whReserve > 0 ? " after keeping " + whReserve + "% of the warehouse" : "";
+            if (startMultiplier <= 11) {
+                const k = res_multiplier.indexOf(startMultiplier);
+                village.notSent = k === 3
+                    ? "not enough merchants at home for one load (" + village.merchants + ")"
+                    : "not enough " + what[k] + " for one load in coin ratio" + reserveNote + " (" + formatNumber([village.wood, village.stone, village.iron][k]) + ")";
+            } else if (!village.routes.length) {
+                village.notSent = "no route (all its merchants were moved to relays that are full?)";
+            } else {
+                village.notSent = notes.length ? notes.join("; ") : "not planned (unknown reason)";
+            }
+        }
     });
     villagesData.forEach((village) => {
         village.result_total = Math.max(village.result_wood,village.result_stone,village.result_iron);
@@ -1250,7 +1298,7 @@ async function createTable(e, t, n, o) {
 
     }
     let r = `\n        <table id="table_stats" class="scriptTable">\n
-    <tr>\n<td><input class="btn evt-confirm-btn btn-confirm-yes" id="btn_result" type="button" value="results"></td>\n            <td><input class="btn evt-confirm-btn btn-confirm-yes" id="btn_cluster" type="button" value="res/h"></td>\n
+    <tr>\n<td><input class="btn evt-confirm-btn btn-confirm-yes" id="btn_result" type="button" value="results"></td>\n            <td><input class="btn evt-confirm-btn btn-confirm-yes" id="btn_cluster" type="button" value="res/h"> <input class="btn evt-confirm-btn btn-confirm-yes" id="btn_not_sent" type="button" value="not sent (${n.filter(v => v.notSent).length + omUnassigned.length})"></td>\n
     <td>before</td>\n            <td>after</td>\n            <td>change</td>\n        </tr>
     \n        <tr>\n            <td colspan="2">indicator good (bad) vil.</td>\n            <td>${bCluster[1] ? bCluster[1].keys.length : 0} (${bCluster[0].keys.length-mintIdSet.size})</td>\n            <td>${aCluster[1] ? aCluster[1].keys.length : 0} (${aCluster[0].keys.length-mintIdSet.size})</td>\n            <td>${(aCluster[1] ? aCluster[1].keys.length : 0)-(bCluster[1] ? bCluster[1].keys.length : 0)} </td>\n       \n        </tr>
     ${statsRow(5)} ${statsRow(10)} ${statsRow(20)} ${statsRow(30)}  </table>\n    `;
@@ -1261,6 +1309,10 @@ async function createTable(e, t, n, o) {
         ),
         $("#btn_cluster").on("click", () => {
             createTableClusters(n)
+        }
+        ),
+        $("#btn_not_sent").on("click", () => {
+            createTableNotSent(n)
         }
         ),
         document.getElementById("sort_distance").addEventListener("click", () => {
@@ -1443,6 +1495,53 @@ function createTableResults(list_production){
         createTableResults(list_production)
 
     })
+}
+
+///////////////////////////////////////////////////////////////////create table for villages that sent nothing///////////
+
+function createTableNotSent(villagesData) {
+    const list = villagesData.filter(v => v.notSent).concat(omUnassigned)
+        .sort((a, b) => (b.merchants - a.merchants) || a.coord.localeCompare(b.coord));
+    let html = `<div style="max-height:700px;width:900px;overflow:auto"><p>Villages that sent nothing this run, and why. Most merchants at home first.
+        <input class="btn" type="button" id="btn_debug_copy" value="copy debug report"></p>
+        <textarea id="om_debug" style="width:98%;height:60px;display:none" readonly></textarea>
+        <table class="scriptTable"><tr><td>village</td><td>mint</td><td>merchants home</td><td>wood</td><td>clay</td><td>iron</td><td>reason</td></tr>`;
+    for (const v of list) {
+        html += `<tr><td><a href="${game_data.link_base_pure}info_village&id=${v.id}"><font color="${textColor}">${v.coord}</font></a></td><td>${v.mintCoord || ""}</td>
+            <td>${v.merchants}/${v.merchants_total}</td><td>${formatNumber(v.wood)}</td><td>${formatNumber(v.stone)}</td><td>${formatNumber(v.iron)}</td><td style="text-align:left">${omEsc(v.notSent)}</td></tr>`;
+    }
+    html += "</table></div>";
+    Dialog.show("content", html);
+    $("#btn_debug_copy").on("click", () => {
+        const box = document.getElementById("om_debug");
+        box.value = debugReport();
+        box.style.display = "";
+        box.focus();
+        box.select();
+        try { document.execCommand("copy"); UI.SuccessMessage("debug report copied", 1500); } catch (e) { /* the text stays selected for Ctrl+C */ }
+    });
+}
+
+// Plain-text report of the last run, to paste back for debugging: settings, what was read from the transports page,
+// and every village that sent nothing with its numbers and planned routes.
+function debugReport() {
+    const r = omLastRun;
+    if (!r) return "no run yet";
+    const lines = [];
+    lines.push("optiMintMulti debug " + new Date().toISOString() + " world " + game_data.world + " device " + game_data.device);
+    lines.push("settings: travel " + travelTimePerUnit + " interval " + tradersSendingFrequency + " reserve " + whReserve + " overflow " + overflowProtection + " directOnly " + directOnly);
+    lines.push("mints: " + r.rows.map(x => x.coord + " group " + x.groupId + " (" + (r.memberOf.get(x.groupId) || new Set()).size + " villages)").join(", "));
+    lines.push("villages read " + r.total + ", planned " + r.villagesData.length + ", not in a chosen group " + omUnassigned.length + ", requests " + r.launches.length);
+    let tr = 0;
+    r.transport.forEach(list => { tr += list.length; });
+    lines.push("transports read: " + tr + " (by destination: " + Array.from(r.transport.entries()).slice(0, 8).map(([k, l]) => k + " x" + l.length).join(", ") + ")");
+    Array.from(r.transport.entries()).slice(0, 3).forEach(([k, l]) => l.slice(0, 2).forEach(t => lines.push("  " + t.scoord + " -> " + k + " " + t.wood + "/" + t.stone + "/" + t.iron + " merchants " + t.merchants)));
+    lines.push("not sent (coord | mint | home/total | wood/clay/iron | capacity | reason | routes: dest planned-merchants):");
+    for (const v of r.villagesData.filter(x => x.notSent).concat(omUnassigned).sort((a, b) => b.merchants - a.merchants)) {
+        const routes = (v.routes || []).map(rt => rt.dcoord + " " + rt.merchants).join(" ");
+        lines.push(v.coord + " | " + (v.mintCoord || "-") + " | " + v.merchants + "/" + v.merchants_total + " | " + v.wood + "/" + v.stone + "/" + v.iron + " | " + v.capacity + " | " + v.notSent + " | " + routes);
+    }
+    return lines.join("\n");
 }
 
 ///////////////////////////////////////////////////////////////////create table for clusters////////////////////////////
