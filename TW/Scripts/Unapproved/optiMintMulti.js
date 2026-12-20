@@ -970,21 +970,38 @@ function createMainInterface() {
 
 // ------------------------------------------------------------------ mint rows and settings
 var OM_STORE = game_data.world + "settings_optiMintMulti";
-var omGroups = [];   // [{id, name}] from the group menu of the production overview
+var omGroups = [];     // [{id, name}] from the group menu of the production overview
+var omVillages = [];   // [{id, name, coord}] all your villages, for the mint dropdowns
 
-function readGroups() {
+// Reads your villages (all groups) and the group list from the production overview, then puts your selected group
+// back, since reading with a group filter changes it in the game.
+async function readVillagesAndGroups() {
+    omGroups = [];
+    omVillages = [];
     try {
-        const doc = (new DOMParser).parseFromString(httpGet(game_data.link_base_pure + "overview_villages&mode=prod"), "text/html");
-        const seen = new Set();
-        omGroups = [];
+        const doc = (new DOMParser).parseFromString(httpGet(game_data.link_base_pure + "overview_villages&mode=prod&group=0&page=-1"), "text/html");
+        const seenGroup = new Set();
         for (const el of doc.querySelectorAll(".group-menu-item")) {
             const id = el.getAttribute("data-group-id");
-            if (id == null || seen.has(id)) continue;
-            seen.add(id);
+            if (id == null || seenGroup.has(id)) continue;
+            seenGroup.add(id);
             omGroups.push({id: parseInt(id, 10), name: el.textContent.trim().replace(/^[\[>]\s*|\s*[\]<]$/g, "")});
         }
+        const seenVillage = new Set();
+        for (const el of doc.querySelectorAll(".quickedit-vn")) {
+            const text = el.textContent.trim();
+            const m = [...text.matchAll(/(\d{1,3})\|(\d{1,3})/g)].pop();
+            if (!m || seenVillage.has(m[0])) continue;
+            seenVillage.add(m[0]);
+            omVillages.push({id: el.getAttribute("data-id"), coord: m[0], name: text.replace(/\s*\(\d{1,3}\|\d{1,3}\)\s*K\d+\s*$/, "").trim()});
+        }
+        omVillages.sort((p, q) => p.name.localeCompare(q.name));
+        if (game_data.group_id != null && String(game_data.group_id) !== "0") {
+            await omSleep(250);
+            httpGet(game_data.link_base_pure + "overview_villages&mode=prod&group=" + game_data.group_id);
+        }
     } catch (e) {
-        omGroups = [];
+        console.log("reading villages and groups failed", e);
     }
     if (!omGroups.some(g => g.id === 0)) omGroups.unshift({id: 0, name: "all"});
 }
@@ -993,25 +1010,52 @@ function omEsc(t) {
     return String(t).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 }
 
+// The group whose name best matches the mint's name (as the delivery planner guesses it), or null.
+function guessGroup(mintName) {
+    const words = String(mintName).toLowerCase().replace(/[^a-z ]/g, " ").split(/\s+/).filter(w => w.length >= 4 && w !== "mint" && w !== "noble");
+    let best = null, bestScore = 2;
+    for (const g of omGroups) {
+        if (g.id === 0) continue;
+        const n = g.name.toLowerCase();
+        const score = (words.some(w => n.includes(w)) ? 2 : 0) + (n.includes("mint") ? 1 : 0) - n.length / 1000;
+        if (score > bestScore) { bestScore = score; best = g.id; }
+    }
+    return best;
+}
+
 function addMintRow(coord, groupId) {
-    const known = omGroups.some(g => String(g.id) === String(groupId));
+    const opt = (value, label, sel) => '<option value="' + omEsc(value) + '"' + (sel ? " selected" : "") + ">" + omEsc(label) + "</option>";
+    let mintCell;
+    if (omVillages.length) {
+        const list = omVillages.slice();
+        if (coord && !list.some(v => v.coord === coord)) list.unshift({coord, name: "?"});   // a saved mint the list did not include
+        mintCell = '<select class="om_mint">' + opt("", "- choose the mint village -", !coord) +
+            list.map(v => opt(v.coord, v.name + " (" + v.coord + ")", v.coord === coord)).join("") + "</select>";
+    } else {   // the village list could not be read (mobile layout, say): type the coords
+        mintCell = '<input type="text" class="om_mint scriptInput" placeholder="xxx|yyy" value="' + omEsc(coord || "") + '">';
+    }
     const groupCell = omGroups.length > 1
-        ? '<select class="om_group">' + omGroups.map(g => '<option value="' + g.id + '"' + (String(g.id) === String(groupId) ? " selected" : "") + ">" + omEsc(g.name) + "</option>").join("") + "</select>"
-        : '<input type="number" class="om_group scriptInput" value="' + (groupId != null ? omEsc(groupId) : game_data.group_id) + '">';
+        ? '<select class="om_group">' + opt("", "- choose the group -", groupId == null) + omGroups.map(g => opt(g.id, g.name, groupId != null && String(g.id) === String(groupId))).join("") + "</select>"
+        : '<input type="number" class="om_group scriptInput" value="' + (groupId != null ? omEsc(groupId) : "") + '">';
     const tr = document.createElement("tr");
-    tr.innerHTML = '<td><input type="text" class="om_mint scriptInput" placeholder="xxx|yyy" value="' + omEsc(coord || "") + '"></td>' +
-        "<td>" + groupCell + "</td>" +
+    tr.innerHTML = "<td>" + mintCell + "</td><td>" + groupCell + "</td>" +
         '<td><a href="#" class="om_del" title="remove this mint">&times;</a></td>';
-    if (omGroups.length > 1 && !known && groupId == null) tr.querySelector(".om_group").value = String(game_data.group_id);
     tr.querySelector(".om_del").addEventListener("click", (e) => { e.preventDefault(); tr.remove(); saveSettings(); });
+    tr.querySelector(".om_mint").addEventListener("change", (e) => {
+        // A mint picked while no group is chosen: suggest the group whose name matches the village's.
+        const g = tr.querySelector(".om_group");
+        const v = omVillages.find(x => x.coord === e.target.value);
+        if (v && !g.value) { const guess = guessGroup(v.name); if (guess != null) g.value = String(guess); }
+    });
     tr.querySelectorAll("input, select").forEach(el => el.addEventListener("change", saveSettings));
     document.getElementById("om_mint_rows").appendChild(tr);
 }
 
 function readMintRows() {
-    return Array.from(document.querySelectorAll("#om_mint_rows tr")).map(tr => {
+    return Array.from(document.querySelectorAll("#om_mint_rows tr")).filter(tr => tr.querySelector(".om_mint")).map(tr => {
         const m = tr.querySelector(".om_mint").value.match(/\d{1,3}\|\d{1,3}/);
-        return {coord: m ? m[0] : "", groupId: parseInt(tr.querySelector(".om_group").value, 10)};
+        const g = tr.querySelector(".om_group").value;
+        return {coord: m ? m[0] : "", groupId: g === "" ? NaN : parseInt(g, 10)};
     });
 }
 
@@ -1022,12 +1066,30 @@ function saveSettings() {
         travel: document.getElementById("nr_mtravel_time").value,
         overflow: document.getElementById("overflowProtection").value,
         directOnly: document.getElementById("om_direct_only").checked,
-        rows: readMintRows(),
+        rows: readMintRows().map(r => ({coord: r.coord, groupId: Number.isInteger(r.groupId) ? r.groupId : null})),
     }));
 }
 
-function loadSettings() {
-    readGroups();
+// Mint rows for a first run: those of the delivery planner / Mint Sends, else the mint optiMint2 saved for this
+// group, else every village with "mint" in its name, else one empty row.
+function firstRunRows() {
+    try {
+        const dp = JSON.parse(localStorage.getItem("dlvp_" + (game_data.world || "world")) || "{}");
+        const rows = (dp.rows || []).map(r => {
+            const v = omVillages.find(x => String(x.id) === String(r.mint));
+            return v ? {coord: v.coord, groupId: parseInt(r.group, 10)} : null;
+        }).filter(r => r && omGroups.some(g => g.id === r.groupId));
+        if (rows.length) return rows;
+    } catch (e) { /* next option */ }
+    let old = "";
+    try { old = JSON.parse(localStorage.getItem(game_data.world + ":" + game_data.group_id + "settings_optiMint") || '""'); } catch (e) { old = ""; }
+    if (old) return [{coord: String(old).trim(), groupId: game_data.group_id}];
+    const named = omVillages.filter(v => /mint/i.test(v.name));
+    if (named.length) return named.map(v => ({coord: v.coord, groupId: guessGroup(v.name)}));
+    return [{coord: "", groupId: null}];
+}
+
+async function loadSettings() {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(OM_STORE) || "null"); } catch (e) { saved = null; }
     if (saved) {
@@ -1037,16 +1099,13 @@ function loadSettings() {
         if (saved.overflow != null) document.getElementById("overflowProtection").value = saved.overflow;
         document.getElementById("om_direct_only").checked = !!saved.directOnly;
     }
-    const rows = saved && Array.isArray(saved.rows) ? saved.rows : [];
-    if (rows.length) rows.forEach(r => addMintRow(r.coord, r.groupId));
-    else {
-        // First run: take the mint village saved by optiMint2 for this group, if any.
-        let old = "";
-        try { old = JSON.parse(localStorage.getItem(game_data.world + ":" + game_data.group_id + "settings_optiMint") || '""'); } catch (e) { old = ""; }
-        addMintRow(old, game_data.group_id);
-    }
-    document.getElementById("om_add_mint").addEventListener("click", () => { addMintRow("", null); saveSettings(); });
     $("#div_container input[type=number], #div_container input[type=checkbox]").on("input change", saveSettings);
+    document.getElementById("om_mint_rows").innerHTML = '<tr><td colspan="3">reading your villages&hellip;</td></tr>';
+    await readVillagesAndGroups();
+    document.getElementById("om_mint_rows").innerHTML = "";
+    const rows = saved && Array.isArray(saved.rows) && saved.rows.length ? saved.rows : firstRunRows();
+    rows.forEach(r => addMintRow(r.coord, r.groupId));
+    document.getElementById("om_add_mint").addEventListener("click", () => { addMintRow("", null); saveSettings(); });
 }
 
 function changeTheme() {
@@ -1458,7 +1517,7 @@ function go() {
     if (!(overflowProtection >= 0)) overflowProtection = 0;
     const rows = readMintRows();
     if (!rows.length) return UI.ErrorMessage("Add at least one mint village");
-    if (rows.some(r => !r.coord || !Number.isInteger(r.groupId))) return UI.ErrorMessage("Enter coords (xxx|yyy) and a group for every mint");
+    if (rows.some(r => !r.coord || !Number.isInteger(r.groupId))) return UI.ErrorMessage("Choose a mint village and a group in every row");
     if (new Set(rows.map(r => r.coord)).size < rows.length) return UI.ErrorMessage("Each mint village can only be listed once");
     saveSettings();
     start(rows);
