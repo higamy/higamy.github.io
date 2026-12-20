@@ -178,6 +178,12 @@ function getDataIncoming(groupId) {
                     success: e => {
                         const t = (new DOMParser).parseFromString(e, "text/html");
                         let a = Array.from($(t).find(".row_a, .row_b"));
+                        // A few raw rows (and the header) for the debug report: the layout of this page was never checked.
+                        if (omTransportSample.length < 5) {
+                            const head = t.querySelector("tr th") ? t.querySelector("tr th").parentNode : null;
+                            if (head && !omTransportSample.length) omTransportSample.push("HEADER " + head.outerHTML.replace(/\s+/g, " ").slice(0, 1500));
+                            a.slice(0, 5 - omTransportSample.length).forEach(row => omTransportSample.push(row.outerHTML.replace(/\s+/g, " ").slice(0, 1500)));
+                        }
                         for (let e = 0; e < a.length; e++) {
                             const parsed = parseTransportRow(a[e]);
                             if (!parsed) continue;
@@ -426,7 +432,8 @@ var omSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 var directOnly = false;      // "send direct to the mint only": no relays through nearer villages
 var mintIdSet = new Set();   // ids of all mint villages of the current run
 var omUnassigned = [];       // villages in none of the chosen groups (shown in the "not sent" list)
-var omLastRun = null;        // what the last run read and decided, for the debug report
+var omLastRun = null;
+var omTransportSample = [];  // raw rows of the transports page, for the debug report        // what the last run read and decided, for the debug report
 
 let beforeMap = new Map;
 let afterMap = new Map;
@@ -451,6 +458,7 @@ async function start(rows) {
         }
         // Transports of all villages: what is already on the road counts against each route.
         await omSleep(250);
+        omTransportSample = [];
         transport = await getDataIncoming(0);
         // Reading with a group filter changes the group selected in the game: put yours back.
         if (game_data.group_id != null && rows.some(r => String(r.groupId) !== String(game_data.group_id))) {
@@ -509,6 +517,8 @@ async function start(rows) {
     drawRoutes(allRoutes, mintIdSet, villagesData);
     let e = generateLaunchList(villagesData, allRoutes, transport);
     omLastRun = {rows, memberOf, transport, villagesData, launches: e, total: all.list_production.length};
+    omSendLog = [];
+    omSendStopped = false;
     await createTable(e, null, villagesData, null);
 }
 
@@ -741,6 +751,8 @@ function generateLaunchList(villagesData, routes, transport) {
     villagesData.forEach((village) => {
         village.sentUnits = 0;
         village.notSent = null;
+        village.underSent = null;
+        village.routeLog = [];
         const notes = [];   // why a route was not used, for the "not sent" list
         // get min distribution multiplier
         let max = village.merchants;
@@ -760,6 +772,8 @@ function generateLaunchList(villagesData, routes, transport) {
             let ttod = typeof ttoD != 'undefined' ? ttoD.filter(t => t.scoord == route.scoord).reduce((sum, t) => sum + merchantsOf(t), 0) : 0;
             let ttos = typeof ttoS != 'undefined' ? ttoS.filter(t => t.scoord == route.dcoord).reduce((sum, t) => sum + merchantsOf(t), 0) : 0;
             let freeMerchants = route.merchants - ttod - ttos;
+            const routeLog = {dest: route.dcoord, planned: route.merchants, going: ttod, coming: ttos, sentMerchants: 0};
+            village.routeLog.push(routeLog);
             if (freeMerchants <= 0 && multiplier > 11) notes.push("its merchants for " + route.dcoord + " are all on the road (" + (ttod + ttos) + " counted)");
             if (freeMerchants > 0 && multiplier > 11) {
                 let rMulti = parseInt(freeMerchants * 1000 / 83)
@@ -782,6 +796,7 @@ function generateLaunchList(villagesData, routes, transport) {
                 let [c, m, u] = [28, 30, 25].map(x => x * rMulti);
                 multiplier -= rMulti;
                 village.sentUnits += rMulti;
+                routeLog.sentMerchants = Math.ceil(rMulti * 83 / 1000);
                 route.merchants -= freeMerchants
                 x.push({
                     total_send: c + m + u,
@@ -805,6 +820,12 @@ function generateLaunchList(villagesData, routes, transport) {
                 }
             }
         })
+        // Sent something, but well under what its merchants at home and its stock allow: listed too.
+        const couldMerchants = Math.ceil(startMultiplier * 83 / 1000), sentMerchants = village.routeLog.reduce((t, r) => t + r.sentMerchants, 0);
+        if (village.sentUnits > 0 && startMultiplier > 11 && couldMerchants - sentMerchants > 2) {
+            village.underSent = "sent " + sentMerchants + " of the " + couldMerchants + " merchants it could fill" +
+                (notes.length ? ": " + notes.join("; ") : "");
+        }
         if (village.sentUnits === 0 && !mintIdSet.has(village.id)) {
             const what = ["wood", "clay", "iron"];
             const reserveNote = whReserve > 0 ? " after keeping " + whReserve + "% of the warehouse" : "";
@@ -1244,18 +1265,35 @@ function initializationTheme() {
     }
 }
 
-function sendResources(e, t) {
-    let n = {
-        village: e,
-        ajaxaction: "call",
-        h: window.csrf_token
-    };
-    TribalWars.post("market", n, t, function (e) {
-        console.log(e),
-            UI.SuccessMessage(e.success, 1e3)
-    }, function (e) {
-        console.log(e)
-    })
+// One "request resources" call into village `target` from every sender in `data`. Resolves {ok, message} once the
+// game answers (or after 20 s with no answer, which counts as failed).
+var omSendLog = [];
+var omSendStopped = false;   // set by the first failed request; reset when the script plans again   // every request of this run and its answer, for the debug report
+function sendResources(target, data) {
+    const query = {village: target, ajaxaction: "call", h: window.csrf_token};
+    const senders = new Set(Object.keys(data).map(k => (k.match(/^resource\[(\d+)\]/) || [])[1])).size;
+    const entry = {target, senders, total: Object.values(data).reduce((t, v) => t + v, 0), at: new Date().toISOString().slice(11, 19)};
+    omSendLog.push(entry);
+    return new Promise(resolve => {
+        let done = false;
+        const finish = (ok, message, response) => {
+            if (done) return;
+            done = true;
+            entry.ok = ok;
+            entry.message = message;
+            try { entry.response = JSON.stringify(response).slice(0, 300); } catch (e) { entry.response = String(response); }
+            console.log("send to " + target, ok, message, response);
+            resolve({ok, message});
+        };
+        setTimeout(() => finish(false, "no answer from the game within 20 s", null), 20000);
+        TribalWars.post("market", query, data, function (r) {
+            const err = r && (r.error || (Array.isArray(r.errors) && r.errors.length ? r.errors.join("; ") : null));
+            if (err) finish(false, String(err), r);
+            else { finish(true, r && r.success ? r.success : "sent", r); if (r && r.success) UI.SuccessMessage(r.success, 1e3); }
+        }, function (r) {
+            finish(false, (r && (r.error || r.message)) || "the game refused the request", r);
+        });
+    });
 }
 
 async function createTable(e, t, n, o) {
@@ -1274,19 +1312,27 @@ async function createTable(e, t, n, o) {
         document.getElementById("table_view").innerHTML = a,
     "desktop" != game_data.device && $(".hide_mobile").hide(),
         $(".btn_send").on("click", async e => {
-            if (0 == $(e.target).is(":disabled")) {
+            if (0 == $(e.target).is(":disabled") && !omSendStopped) {
                 let t = $(e.target).attr("target_id")
                 , n = JSON.parse($(e.target).attr("data"));
                 console.log(t, n),
                         $(".btn_send").attr("disabled", !0);
-                let o = (new Date).getTime();
-                sendResources(t, n);
-                let a = (new Date).getTime() - o;
-                window.setTimeout(() => {
-                    $(e.target).closest("#delete_row").remove(),
-                                $(".btn_send").attr("disabled", !1)
+                // optiMint2 removed the row 200 ms after sending, before the game had answered, so a refused request
+                // looked sent. Now the row goes only once the game has said yes; at least 200 ms between requests.
+                const result = await sendResources(t, n);
+                await omSleep(200);
+                const row = $(e.target).closest("#delete_row");
+                if (result.ok) {
+                    row.remove();
+                    $(".btn_send").attr("disabled", !1);
+                    if (document.getElementsByClassName("btn_send").length > 0) document.getElementsByClassName("btn_send")[0].focus();
+                } else {
+                    // Stop on the first failure: nothing more is sent until the script is run again.
+                    omSendStopped = true;
+                    row.css("background-color", "#9a0000");
+                    $(e.target).attr("value", "failed");
+                    UI.ErrorMessage("Request failed: " + result.message + ". Nothing more is sent: run the script again.", 8000);
                 }
-                                  , 200 - a)
             }
         }
         );
@@ -1298,7 +1344,7 @@ async function createTable(e, t, n, o) {
 
     }
     let r = `\n        <table id="table_stats" class="scriptTable">\n
-    <tr>\n<td><input class="btn evt-confirm-btn btn-confirm-yes" id="btn_result" type="button" value="results"></td>\n            <td><input class="btn evt-confirm-btn btn-confirm-yes" id="btn_cluster" type="button" value="res/h"> <input class="btn evt-confirm-btn btn-confirm-yes" id="btn_not_sent" type="button" value="not sent (${n.filter(v => v.notSent).length + omUnassigned.length})"></td>\n
+    <tr>\n<td><input class="btn evt-confirm-btn btn-confirm-yes" id="btn_result" type="button" value="results"></td>\n            <td><input class="btn evt-confirm-btn btn-confirm-yes" id="btn_cluster" type="button" value="res/h"> <input class="btn evt-confirm-btn btn-confirm-yes" id="btn_not_sent" type="button" value="left behind (${n.filter(v => v.notSent || v.underSent).length + omUnassigned.length})"></td>\n
     <td>before</td>\n            <td>after</td>\n            <td>change</td>\n        </tr>
     \n        <tr>\n            <td colspan="2">indicator good (bad) vil.</td>\n            <td>${bCluster[1] ? bCluster[1].keys.length : 0} (${bCluster[0].keys.length-mintIdSet.size})</td>\n            <td>${aCluster[1] ? aCluster[1].keys.length : 0} (${aCluster[0].keys.length-mintIdSet.size})</td>\n            <td>${(aCluster[1] ? aCluster[1].keys.length : 0)-(bCluster[1] ? bCluster[1].keys.length : 0)} </td>\n       \n        </tr>
     ${statsRow(5)} ${statsRow(10)} ${statsRow(20)} ${statsRow(30)}  </table>\n    `;
@@ -1500,15 +1546,15 @@ function createTableResults(list_production){
 ///////////////////////////////////////////////////////////////////create table for villages that sent nothing///////////
 
 function createTableNotSent(villagesData) {
-    const list = villagesData.filter(v => v.notSent).concat(omUnassigned)
+    const list = villagesData.filter(v => v.notSent || v.underSent).concat(omUnassigned)
         .sort((a, b) => (b.merchants - a.merchants) || a.coord.localeCompare(b.coord));
-    let html = `<div style="max-height:700px;width:900px;overflow:auto"><p>Villages that sent nothing this run, and why. Most merchants at home first.
+    let html = `<div style="max-height:700px;width:900px;overflow:auto"><p>Villages that sent nothing, or much less than they could, and why. Most merchants at home first.
         <input class="btn" type="button" id="btn_debug_copy" value="copy debug report"></p>
         <textarea id="om_debug" style="width:98%;height:60px;display:none" readonly></textarea>
         <table class="scriptTable"><tr><td>village</td><td>mint</td><td>merchants home</td><td>wood</td><td>clay</td><td>iron</td><td>reason</td></tr>`;
     for (const v of list) {
         html += `<tr><td><a href="${game_data.link_base_pure}info_village&id=${v.id}"><font color="${textColor}">${v.coord}</font></a></td><td>${v.mintCoord || ""}</td>
-            <td>${v.merchants}/${v.merchants_total}</td><td>${formatNumber(v.wood)}</td><td>${formatNumber(v.stone)}</td><td>${formatNumber(v.iron)}</td><td style="text-align:left">${omEsc(v.notSent)}</td></tr>`;
+            <td>${v.merchants}/${v.merchants_total}</td><td>${formatNumber(v.wood)}</td><td>${formatNumber(v.stone)}</td><td>${formatNumber(v.iron)}</td><td style="text-align:left">${omEsc(v.notSent || v.underSent)}</td></tr>`;
     }
     html += "</table></div>";
     Dialog.show("content", html);
@@ -1536,11 +1582,15 @@ function debugReport() {
     r.transport.forEach(list => { tr += list.length; });
     lines.push("transports read: " + tr + " (by destination: " + Array.from(r.transport.entries()).slice(0, 8).map(([k, l]) => k + " x" + l.length).join(", ") + ")");
     Array.from(r.transport.entries()).slice(0, 3).forEach(([k, l]) => l.slice(0, 2).forEach(t => lines.push("  " + t.scoord + " -> " + k + " " + t.wood + "/" + t.stone + "/" + t.iron + " merchants " + t.merchants)));
-    lines.push("not sent (coord | mint | home/total | wood/clay/iron | capacity | reason | routes: dest planned-merchants):");
-    for (const v of r.villagesData.filter(x => x.notSent).concat(omUnassigned).sort((a, b) => b.merchants - a.merchants)) {
-        const routes = (v.routes || []).map(rt => rt.dcoord + " " + rt.merchants).join(" ");
-        lines.push(v.coord + " | " + (v.mintCoord || "-") + " | " + v.merchants + "/" + v.merchants_total + " | " + v.wood + "/" + v.stone + "/" + v.iron + " | " + v.capacity + " | " + v.notSent + " | " + routes);
+    lines.push("left behind (coord | mint | home/total | wood/clay/iron | capacity | reason | routes: dest planned/going/coming/sent merchants):");
+    for (const v of r.villagesData.filter(x => x.notSent || x.underSent).concat(omUnassigned).sort((a, b) => b.merchants - a.merchants)) {
+        const routes = (v.routeLog || []).map(rt => rt.dest + " " + rt.planned + "/" + rt.going + "/" + rt.coming + "/" + rt.sentMerchants).join(", ");
+        lines.push(v.coord + " | " + (v.mintCoord || "-") + " | " + v.merchants + "/" + v.merchants_total + " | " + v.wood + "/" + v.stone + "/" + v.iron + " | " + v.capacity + " | " + (v.notSent || v.underSent) + " | " + routes);
     }
+    lines.push("requests sent so far: " + omSendLog.length + (omSendLog.length ? "" : " (copy this report again after sending for their answers)"));
+    omSendLog.forEach(x => lines.push("  " + x.at + " into " + x.target + " from " + x.senders + " villages, " + x.total + " res: " + (x.ok == null ? "no answer yet" : (x.ok ? "OK " : "FAILED ") + x.message) + (x.ok ? "" : " | " + x.response)));
+    lines.push("raw transport rows:");
+    omTransportSample.forEach(x => lines.push("  " + x));
     return lines.join("\n");
 }
 
