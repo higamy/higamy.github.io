@@ -62,8 +62,12 @@ def row(label, s):
     return m[1] if m else None
 
 
+def pop_left(side):
+    return sum(n - side["losses"][u] for u, n in side["troops"].items())
+
+
 def parse_side(s, label, village_label):
-    player = first(r'info_player&amp;id=(\d+)"\s+title="(.*?)">(.*?)</a>', row(label, s))
+    player = first(r'info_player&amp;id=(\d+)"\s*(?:title="(.*?)")?\s*>(.*?)</a>', row(label, s))
     village = first(r'data-id="(\d+)"><a[^>]*>(.*?)</a>', row(village_label, s))
     name = first(r"^(.*) \((\d+)\|(\d+)\) K\d+$", clean(village[2]))
     quantity, losses = row("Quantity", s), row("Losses", s)
@@ -71,7 +75,7 @@ def parse_side(s, label, village_label):
     return {
         "playerId": int(player[1]),
         "player": clean(player[3]),
-        "tribe": html.unescape(player[2]),
+        "tribe": html.unescape(player[2]) if player[2] is not None else None,  # None = no tribe
         "villageId": int(village[1]),
         "village": name[1],
         "x": int(name[2]),
@@ -92,17 +96,21 @@ def parse_report(report_id, page):
     rest = body[at_def:]
     dfn = re.split(r'<h4>Espionage|<table id="attack_results"|<div class="no-preview', rest)[0]
 
-    head = first(r"<h3>(.*?)</h3>\s*<h4>(.*?)</h4>\s*<h3>(.*?) has won</h3>", body)
+    head = first(r"<h3>(.*?)</h3>\s*<h4>(.*?)</h4>\s*<h3>(.*?) (has won|scouted .*?)</h3>", body)
     attacker = parse_side(att, "Attacker", "Origin")
     defender = parse_side(dfn, "Defender", "Destination")
     if defender["troops"] is None and "None of your troops have returned" not in dfn:
         raise ValueError("no defender troops and no reason given")
 
-    # The report names the winner by player name; tell the sides apart by it.
+    # The report names the winner by player name ("X has won"), or says "X scouted Y" for a scout attack.
     winner = clean(head[3])
-    if attacker["player"] == defender["player"]:
-        raise ValueError("both sides have the same name, cannot tell who won")
-    sides = {attacker["player"]: "attacker", defender["player"]: "defender"}
+    if head[4] != "has won":
+        result = "attacker"
+    elif attacker["player"] != defender["player"]:
+        result = "attacker" if winner == attacker["player"] else "defender"
+    else:
+        # An attack on your own village: the name cannot tell, so the attacker won if anything survived.
+        result = "attacker" if pop_left(attacker) else "defender"
 
     espionage = None
     buildings = re.search(r'id="attack_spy_building_data"[^>]*value="(.*?)"', rest, re.S)
@@ -133,7 +141,7 @@ def parse_report(report_id, page):
     return {
         "time": datetime.strptime(clean(head[2]), "%b %d, %Y %H:%M:%S").isoformat(),
         "title": clean(head[1]),
-        "winner": sides[winner],
+        "winner": result,
         "luck": float(first(r'<td class="nobg"[^>]*><b>(-?[\d.]+)%</b>', body)[1]),
         "morale": int(first(r"Morale: (\d+)%", body)[1]),
         "nightBonus": "Night bonus for the defender" in body,

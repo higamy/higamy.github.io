@@ -283,7 +283,7 @@ $('fInfo').onchange = $('fOther').onchange = redraw;
 $('vAll').onclick = () => fit(D.box); $('vFront').onclick = fitTargets;
 
 /* ---------- hourly chart ---------- */
-const SERIES = [['Nuke (including half)', 'nuke', ['Nuke', 'Half nuke']], ['Fang', 'fang', ['Fang']], [D.byKind.Unlabelled ? 'Fake or unlabelled' : 'Fake', 'fake', ['Fake', 'Unlabelled']]];
+const SERIES = [['Nuke (including half)', 'nuke', ['Nuke', 'Half nuke']], ['Fang', 'fang', ['Fang']], [['Fake'].concat(D.byKind.Scout ? ['scout'] : [], D.byKind.Unlabelled ? ['unlabelled'] : []).join(', ').replace(/, ([^,]*)$/, ' or $1'), 'fake', ['Fake', 'Scout', 'Unlabelled']]];
 $('hlegend').innerHTML = SERIES.map(([n, c]) => `<span>${swatch(c)}${n}</span>`).join('');
 function hours() {
   const svg = $('hours'), w = svg.clientWidth, h = 210, l = 34, b = 24, t0 = Date.parse(D.start.slice(0, 13) + ':00Z');
@@ -348,7 +348,7 @@ const STACK_MIN = 1000;  // farm space at home to count as stacked
 const DEF = [0, 1, 3, 5];  // spear, sword, scout, heavy cavalry
 function classify(v) {
   const i = v.info, home = i.home && pop(i.home.troops), wiped = i.wiped || [];
-  if (!i.home) return null;
+  if (!i.home || v.side === 0) return null;  // villages the attacking tribe owns now are not targets
   if (home >= STACK_MIN) return 'stacked';
   if (home === 0 && !wiped.length) return 'empty';
   return 'maybe';
@@ -379,8 +379,8 @@ function lists() {
   const groups = {}; for (const v of tv) { const c = classify(v); if (c && (!picked.size || picked.has(v.owner))) (groups[c] = groups[c] || []).push(v); }
   const size = v => pop(v.info.home.troops);
   groups.stacked && groups.stacked.sort((a, b) => size(b) - size(a));
-  const unknown = tv.filter(v => !classify(v));
-  $('listsNote').textContent = `Every attacked village, from the latest report that showed its troops at home. Troops sent in since then are not known.${unknown.length ? ` ${unknown.map(v => `${v.name} (${v.x}|${v.y})`).join(', ')}: no report has shown the troops at home.` : ''}`;
+  const unknown = tv.filter(v => !v.info.home && v.side !== 0), ours = tv.filter(v => v.side === 0).length;
+  $('listsNote').textContent = `Every attacked village, from the latest report that showed its troops at home. Troops sent in since then are not known. Owners are as in the world data; ${ours} attacked villages now owned by ${esc(D.tribes[0])} are left out.${unknown.length ? ` ${unknown.map(v => `${v.name} (${v.x}|${v.y})`).join(', ')}: no report has shown the troops at home.` : ''}`;
   $('lists').innerHTML = LISTS.map(([key, title, help]) => {
     const g = groups[key] || [];
     const rows = g.map(v => {

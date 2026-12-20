@@ -30,7 +30,7 @@ DAMAGED = {"Headquarters": "main", "Barracks": "barracks", "Stable": "stable", "
            "Iron mine": "iron", "Farm": "farm", "Warehouse": "storage", "Hiding place": "hide", "Wall": "wall"}
 # Tribes to draw in red alongside the defending tribe, even if no report involves them.
 ENEMY_ALLIES = {"en158": ["Jim Jam Ninjaz"]}
-KINDS = ["Nuke", "Half nuke", "Fang", "Fake", "Unlabelled"]
+KINDS = ["Nuke", "Half nuke", "Fang", "Fake", "Scout", "Unlabelled"]
 
 
 def world_file(world, name):
@@ -45,7 +45,7 @@ def world_file(world, name):
 
 def kind_of(title):
     """The label the sender put in the command name, e.g. "(HALF NUKE 50.1% ...)"."""
-    m = re.search(r"- \((HALF NUKE|NUKE|FANG|FAKE)\b", title)
+    m = re.search(r"- \((HALF NUKE|NUKE|FANG|FAKE|SCOUT)\b", title)
     return m[1].capitalize() if m else "Unlabelled"
 
 
@@ -143,7 +143,9 @@ def main():
     ap.add_argument("world")
     world = ap.parse_args().world
     saved = json.loads((HERE / f"{world}_reports.json").read_text(encoding="utf-8"))
-    reports = sorted((dict(r, kind=kind_of(r["title"])) for r in saved.values()), key=lambda r: r["time"])
+    # Attacks on your own villages (e.g. a paladin test) are left out.
+    reports = sorted((dict(r, kind=kind_of(r["title"])) for r in saved.values()
+                      if r["attacker"]["playerId"] != r["defender"]["playerId"]), key=lambda r: r["time"])
     info = last_known(reports)
 
     villages, fetched = world_file(world, "village")
