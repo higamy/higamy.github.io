@@ -3,7 +3,7 @@
 // A line "// @include <file>" is replaced by that file (path relative to src/). Nothing is shortened or minified.
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const here = (...p) => path.join(__dirname, ...p);
-const SCRIPTS = ['fastPull.js', 'deliveryPlanner.js'];
+const SCRIPTS = ['mintPull.js', 'deliveryPlanner.js'];
 
 const logo = /const LOGO = '(data:image\/webp;base64,[^']+)'/.exec(fs.readFileSync(here('templates', 'index.html'), 'utf8'))[1];
 

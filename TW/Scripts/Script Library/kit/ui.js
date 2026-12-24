@@ -73,6 +73,7 @@ function higamyUI(o) {
 § .hg-list th { position: sticky; top: 0; z-index: 1; background: #c1a264; color: #2f1d08; text-align: left; padding: 5px 8px; white-space: nowrap; }
 § .hg-list td { background: #fff8e6; padding: 4px 8px; border-top: 1px solid #ecdcb4; white-space: nowrap; }
 § .hg-list .n { text-align: right; }
+§ .hg-list td.wrap { white-space: normal; min-width: 240px; }
 § .hg-list tr.done td { background: #dcefc4; }
 § .hg-list tr.sent td { background: #eef3c9; }
 § .hg-list tr.old td { background: #e7e2d6; }
@@ -80,7 +81,7 @@ function higamyUI(o) {
 § .hg-list tr.bad td { background: #f3c3b8; font-weight: bold; }
 § .hg-mapbox { position: relative; }
 § canvas { display: block; width: 100%; background: #fff8ee; border: 1px solid #d3b983; border-radius: 4px; cursor: crosshair; }
-§ .hg-tip { position: absolute; z-index: 2; pointer-events: none; background: #f4e4bc; border: 1px solid #603000; border-radius: 3px; padding: 3px 7px; white-space: nowrap; }
+§ .hg-tip { position: absolute; z-index: 2; pointer-events: none; background: #f4e4bc; border: 1px solid #603000; border-radius: 3px; padding: 6px 9px; width: max-content; max-width: min(400px, 92%); line-height: 1.45; box-shadow: 0 3px 10px rgba(47, 29, 8, .35); }
 § .hg-key { display: flex; flex-wrap: wrap; gap: 4px 14px; color: #6a4d28; font-size: 11px; }
 § .hg-key span { display: inline-flex; align-items: center; gap: 5px; }
 § .hg-key svg { width: 15px; height: 15px; }
@@ -102,24 +103,33 @@ function higamyUI(o) {
     function field(f) {
         const help = f.help ? '<p class="hg-help">' + f.help + '</p>' : '', name = o.id + '_' + f.id;
         const open = '<div class="hg-row' + (f.cls ? ' ' + f.cls : '') + '">';
-        if (f.type === 'checkbox') return open + '<label class="hg-choice"><input type="checkbox"' + idAttr(f.id) + (f.value ? ' checked' : '') + '> <span>' + f.label + '</span></label>' + help + '</div>';
+        if (f.type === 'checkbox') return open + '<label class="hg-choice"><input type="checkbox"' + idAttr(f.id) + (f.value ? ' checked' : '') +
+            '> <span>' + f.label + '</span></label>' + help + '</div>';
         if (f.type === 'radio') {
-            return open + '<span>' + f.label + '</span><div>' + f.options.map(([v, l]) => '<label class="hg-choice"><input type="radio" name="' + name + '" value="' + v + '"' + (v === f.value ? ' checked' : '') + '> <span>' + l + '</span></label>').join('') + '</div>' + help + '</div>';
+            return open + '<span>' + f.label + '</span><div>' +
+                f.options.map(([v, l]) => '<label class="hg-choice"><input type="radio" name="' + name + '" value="' + v + '"' +
+                (v === f.value ? ' checked' : '') + '> <span>' + l + '</span></label>').join('') + '</div>' + help + '</div>';
         }
         const limits = ['min', 'max', 'step'].map((k) => (f[k] == null ? '' : ' ' + k + '="' + f[k] + '"')).join('');
-        return open + '<label for="' + name + '">' + f.label + '</label><div><input type="' + f.type + '"' + idAttr(f.id) + limits + ' value="' + (f.value == null ? '' : f.value) + '">' + (f.unit ? '<span class="hg-unit">' + f.unit + '</span>' : '') + '</div>' + help + '</div>';
+        return open + '<label for="' + name + '">' + f.label + '</label><div><input type="' + f.type + '"' + idAttr(f.id) + limits + ' value="' +
+            (f.value == null ? '' : f.value) + '">' + (f.unit ? '<span class="hg-unit">' + f.unit + '</span>' : '') + '</div>' + help + '</div>';
     }
-    const section = (title, html, cls) => '<fieldset' + (cls ? ' class="' + cls + '"' : '') + '><legend>' + title + '</legend>' + html + '</fieldset>';
+    const section = (title, html, cls) => '<fieldset' + (cls ? ' class="' + cls + '"' : '') + '><legend>' + title + '</legend>' + html +
+        '</fieldset>';
     const more = (title, html) => '<details><summary>' + title + '</summary>' + html + '</details>';
-    const button = (id, label, main) => '<button type="button" class="' + (main ? 'hg-main' : 'hg-btn') + '"' + idAttr(id) + '>' + label + '</button>';
+    const button = (id, label, main) => '<button type="button" class="' + (main ? 'hg-main' : 'hg-btn') + '"' + idAttr(id) + '>' + label +
+        '</button>';
     const empty = (id, text) => '<div class="hg-empty"' + idAttr(id) + '>' + text + '</div>';
     const stats = (cards) => cards.map(([value, label]) => '<div><b>' + value + '</b>' + label + '</div>').join('');
     // The one large button, what it will do next, and how far along it is. Ids: go, next, bar, status, log.
-    const goPanel = (label, promise, extra) => '<div class="hg-go">' + button('go', label, true) + '<div class="hg-next"' + idAttr('next') + '></div><div class="hg-bar"><i' + idAttr('bar') + '></i></div><div><b' + idAttr('status') + '></b> <span>' + promise + '</span></div>' + (extra || '') + '<div class="hg-log"' + idAttr('log') + '></div></div>';
+    const goPanel = (label, extra) => '<div class="hg-go">' + button('go', label, true) + '<div class="hg-next"' + idAttr('next') +
+        '></div><div class="hg-bar"><i' + idAttr('bar') + '></i></div><div><b' + idAttr('status') + '></b></div>' + (extra || '') +
+        '<div class="hg-log"' + idAttr('log') + '></div></div>';
     // columns: [title, isNumber]; rows: arrays of plain text. Row n can be found again with rowAt(id, n).
     function table(id, columns, rows) {
-        const cls = columns.map((c) => (c[1] ? ' class="n"' : ''));
-        $(id).innerHTML = '<table class="hg-list"><thead><tr>' + columns.map((c, i) => '<th' + cls[i] + '>' + c[0] + '</th>').join('') + '</tr></thead><tbody>' +
+        const cls = columns.map((c) => (c[1] ? ' class="' + (c[1] === 'wrap' ? 'wrap' : 'n') + '"' : ''));
+        $(id).innerHTML = '<table class="hg-list"><thead><tr>' + columns.map((c, i) => '<th' + cls[i] + '>' + c[0] + '</th>').join('') +
+            '</tr></thead><tbody>' +
             rows.map((r) => '<tr>' + r.map((cell, i) => '<td' + cls[i] + '>' + esc(cell) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
     }
     const rowsOf = (id) => [...$(id).querySelectorAll('tbody tr')];
@@ -132,24 +142,33 @@ function higamyUI(o) {
     }
 
     // ---------------------------------------------------------------- the window
-    const onTab = [];
     function showTab(key) {
         root.querySelectorAll('.hg-pane[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== key; });
         root.querySelectorAll('.hg-tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === key)));
-        onTab.forEach((f) => f(key));
     }
     // tabs: [{ key, label, html }]; the Help tab is added here
     function build(scriptTabs) {
-        const tabs = scriptTabs.concat({ key: 'help', label: 'Help', html: '<div class="hg-helptext">' + o.help.map(([heading, html]) => '<b class="t">' + heading + '</b>' + html).join('') + '</div>' });
-        const tool = (act, sign, label) => '<button type="button" data-act="' + act + '" title="' + label + '" aria-label="' + label + '">' + sign + '</button>';
+        const tabs = scriptTabs.concat({ key: 'help', label: 'Help',
+            html: '<div class="hg-helptext">' + o.help.map(([heading, html]) => '<b class="t">' + heading + '</b>' + html).join('') + '</div>' });
+        const tool = (act, sign, label) => '<button type="button" data-act="' + act + '" title="' + label + '" aria-label="' + label + '">' + sign +
+            '</button>';
         root.innerHTML =
-            '<div class="hg-top"><img class="hg-logo" src="' + LOGO + '" alt="higamy"><span class="hg-name">' + o.name + ' <small>v' + o.version + '</small></span>' +
-            '<span class="hg-tools">' + tool('help', 'Help', 'What this script does and how to use it') + tool('min', '&minus;', 'Minimise') + tool('close', '&times;', 'Close') + '</span></div>' +
-            '<div class="hg-tabs" role="tablist">' + tabs.map((t) => '<button type="button" role="tab" data-tab="' + t.key + '">' + t.label + '</button>').join('') + '</div>' +
+            '<div class="hg-top"><img class="hg-logo" src="' + LOGO + '" alt="higamy"><span class="hg-name">' + o.name + ' <small>v' + o.version +
+                '</small></span>' +
+            '<span class="hg-tools">' + tool('help', 'Help', 'What this script does and how to use it') + tool('min', '&minus;', 'Minimise') +
+                tool('close', '&times;', 'Close') + '</span></div>' +
+            '<div class="hg-tabs" role="tablist">' +
+                tabs.map((t) => '<button type="button" role="tab" data-tab="' + t.key + '">' + t.label + '</button>').join('') + '</div>' +
             '<div class="hg-stop"' + idAttr('stop') + ' role="alert" hidden></div>' +
             '<div class="hg-in">' + tabs.map((t) => '<div class="hg-pane" data-pane="' + t.key + '">' + t.html + '</div>').join('') + '</div>' +
             '<div class="hg-foot"><span>Made by higamy</span><span>' + o.needs + '</span></div>';
+        // Several higamy windows can be open: each new one is a little lower, and the one that is used comes to the front
+        const others = document.querySelectorAll('.hg-window:not([hidden])').length;
+        root.className = 'hg-window';
+        if (others) root.style.top = 40 + 34 * others + 'px';
+        root.addEventListener('pointerdown', toFront, true);
         document.body.appendChild(root);
+        toFront();
         root.querySelector('.hg-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); });
         root.querySelector('.hg-tools').addEventListener('click', (e) => {
             const b = e.target.closest('[data-act]');
@@ -173,16 +192,28 @@ function higamyUI(o) {
         });
         showTab(tabs[0].key);
     }
-    const show = () => { root.hidden = false; root.classList.remove('hg-min'); };
-    const stop = (title, text) => { const box = $('stop'); box.innerHTML = '<b></b><span></span>'; box.firstChild.textContent = title; box.lastChild.textContent = text; box.hidden = false; root.classList.remove('hg-min'); };
+    function toFront() {
+        window.__higamyFront = (window.__higamyFront || 99990) + 1;
+        root.style.zIndex = window.__higamyFront;
+    }
+    const show = () => { root.hidden = false; root.classList.remove('hg-min'); toFront(); };
+    const stop = (title, text) => {
+        const box = $('stop'); box.innerHTML = '<b></b><span></span>'; box.firstChild.textContent = title;
+        box.lastChild.textContent = text; box.hidden = false; root.classList.remove('hg-min');
+    };
+    const unstop = () => { $('stop').hidden = true; };
     const message = (text, bad) => { $('msg').textContent = text; $('msg').className = bad ? 'hg-bad' : ''; };
-    const log = (text, bad) => { const d = document.createElement('div'); d.textContent = text; if (bad) d.className = 'hg-bad'; $('log').prepend(d); };
+    const log = (text, bad) => {
+        const d = document.createElement('div'); d.textContent = text;
+        if (bad) d.className = 'hg-bad'; $('log').prepend(d);
+    };
     const progress = (done, total) => { $('bar').style.width = (total ? Math.round((100 * done) / total) : 0) + '%'; };
 
     // The send button: one press, one call of `run`. Enter works only while this button has the focus. Keeping Enter
     // down counts as pressing again (the browser repeats the key), but only if it was first pressed on this button, so
     // an Enter that was held on another button never carries over. `run` ignores a press while a request is under way.
-    function onPress(btn, run) {
+    // `once`: holding the key counts as a single press. Returns a function after which a held key no longer counts.
+    function onPress(btn, run, once) {
         let pressedHere = false;
         btn.addEventListener('click', run);
         window.addEventListener('keydown', (e) => { if (!e.repeat) pressedHere = e.key === 'Enter' && e.target === btn; }, true);
@@ -190,8 +221,9 @@ function higamyUI(o) {
         btn.addEventListener('keydown', (e) => {
             if (e.key !== 'Enter' || e.ctrlKey || e.altKey || e.metaKey) return;
             e.preventDefault();
-            if (pressedHere && !btn.disabled) run();
+            if (pressedHere && !btn.disabled && !(once && e.repeat)) run();
         });
+        return () => { pressedHere = false; };
     }
     // "Copy" beside a text box
     function copyButton(btn, box) {
@@ -209,23 +241,29 @@ function higamyUI(o) {
     //   nodes:    [{ id, name, x, y, role }]
     //   edges:    [{ from, to (node ids), color, width, alpha, arrow }]
     //   related:  { nodes: Set of ids, edges: Set of edges } that stay bright while a village is pointed at
-    //   describe: HTML for the box under the map
-    const mapHtml = '<div class="hg-mapbox"><canvas' + idAttr('map') + ' width="1000" height="680"></canvas><div class="hg-tip"' + idAttr('tip') + ' hidden></div></div>' +
+    //   describe: HTML shown at the pointer, and in the box under the map for a village that was clicked
+    const mapHtml = '<div class="hg-mapbox"><canvas' + idAttr('map') + ' width="1000" height="680"></canvas><div class="hg-tip"' + idAttr('tip') +
+        ' hidden></div></div>' +
         '<div class="hg-key"' + idAttr('key') + '></div><div class="hg-detail"' + idAttr('detail') + '></div>' +
-        '<p class="hg-help">Point at a village to see its path, click to keep it. Scroll to zoom, drag to move, double-click to reset.</p>';
+        '<p class="hg-help">Point at a village to see what it does, click to keep it below. Scroll to zoom, drag to move, double-click to reset.</p>';
     function villageMap(opt) {
         const canvas = $('map'), tip = $('tip'), INK = '#2f1d08', PAPER = '#fff8ee';
         const order = Object.keys(opt.roles);
         let nodes = [], edges = [], byId = new Map(), zoom = 1, panX = 0, panY = 0, hoverId = null, pinnedId = null, view = null;
-        const starPoints = (cx, cy, R, r) => Array.from({ length: 10 }, (_, i) => { const a = -Math.PI / 2 + (i * Math.PI) / 5, d = i % 2 ? r : R; return [cx + d * Math.cos(a), cy + d * Math.sin(a)]; });
+        const starPoints = (cx, cy, R, r) => Array.from({ length: 10 }, (_, i) => {
+            const a = -Math.PI / 2 + (i * Math.PI) / 5, d = i % 2 ? r : R;
+            return [cx + d * Math.cos(a), cy + d * Math.sin(a)];
+        });
         const icon = (role) => {
             const at = 'fill="' + role.color + '" stroke="' + INK + '" stroke-width=".8"';
-            if (role.shape === 'star') return '<polygon points="' + starPoints(10, 10, 9, 4.2).map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ') + '" ' + at + '/>';
+            if (role.shape === 'star') return '<polygon points="' +
+                starPoints(10, 10, 9, 4.2).map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ') + '" ' + at + '/>';
             if (role.shape === 'diamond') return '<polygon points="10,2 18,10 10,18 2,10" ' + at + '/>';
             if (role.shape === 'ring') return '<circle cx="10" cy="10" r="5.5" fill="none" stroke="' + role.color + '" stroke-width="2.5"/>';
             return '<circle cx="10" cy="10" r="6" ' + at + '/>';
         };
-        $('key').innerHTML = order.slice().reverse().map((k) => '<span><svg viewBox="0 0 20 20" aria-hidden="true">' + icon(opt.roles[k]) + '</svg>' + opt.roles[k].label + '</span>').join('');
+        $('key').innerHTML = order.slice().reverse().map((k) => '<span><svg viewBox="0 0 20 20" aria-hidden="true">' + icon(opt.roles[k]) + '</svg>' +
+            opt.roles[k].label + '</span>').join('');
         const focused = () => byId.get(hoverId != null ? hoverId : pinnedId);
         function detail() { const n = focused(); $('detail').innerHTML = n ? opt.describe(n) : 'Point at a village for details.'; }
         function draw() {
@@ -240,12 +278,19 @@ function higamyUI(o) {
             view = { P, scale };
             ctx.clearRect(0, 0, W, H); ctx.fillStyle = PAPER; ctx.fillRect(0, 0, W, H);
             // coordinate grid
-            const rough = Math.max(vx, vy) / 8, mag = Math.pow(10, Math.floor(Math.log10(rough))), nm = rough / mag, step = Math.max(1, (nm < 1.5 ? 1 : nm < 3.5 ? 2 : nm < 7.5 ? 5 : 10) * mag);
+            const rough = Math.max(vx, vy) / 8, mag = Math.pow(10, Math.floor(Math.log10(rough))), nm = rough / mag,
+                step = Math.max(1, (nm < 1.5 ? 1 : nm < 3.5 ? 2 : nm < 7.5 ? 5 : 10) * mag);
             ctx.strokeStyle = '#e6dcc3'; ctx.lineWidth = 0.7; ctx.font = '12px Verdana, Arial, sans-serif'; ctx.fillStyle = '#7a5c4d';
             ctx.textAlign = 'center';
-            for (let x = Math.ceil(x0 / step) * step; x <= x0 + vx; x += step) { const c = P(x, 0)[0]; ctx.beginPath(); ctx.moveTo(c, m.t); ctx.lineTo(c, H - m.b); ctx.stroke(); ctx.fillText(String(x), c, H - m.b + 17); }
+            for (let x = Math.ceil(x0 / step) * step; x <= x0 + vx; x += step) {
+                const c = P(x, 0)[0]; ctx.beginPath(); ctx.moveTo(c, m.t); ctx.lineTo(c, H - m.b);
+                ctx.stroke(); ctx.fillText(String(x), c, H - m.b + 17);
+            }
             ctx.textAlign = 'right';
-            for (let y = Math.ceil(y0 / step) * step; y <= y0 + vy; y += step) { const c = P(0, y)[1]; ctx.beginPath(); ctx.moveTo(m.l, c); ctx.lineTo(W - m.r, c); ctx.stroke(); ctx.fillText(String(y), m.l - 6, c + 4); }
+            for (let y = Math.ceil(y0 / step) * step; y <= y0 + vy; y += step) {
+                const c = P(0, y)[1]; ctx.beginPath(); ctx.moveTo(m.l, c); ctx.lineTo(W - m.r, c);
+                ctx.stroke(); ctx.fillText(String(y), m.l - 6, c + 4);
+            }
             ctx.textAlign = 'left';
             const n0 = focused(), rel = n0 ? opt.related(n0) : null;
             ctx.save(); ctx.beginPath(); ctx.rect(m.l, m.t, pw, ph); ctx.clip();
@@ -256,7 +301,9 @@ function higamyUI(o) {
                 ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
                 if (!e.arrow && !on) continue;
                 const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), px = a[0] + (b[0] - a[0]) * 0.6, py = a[1] + (b[1] - a[1]) * 0.6, sz = on ? 9 : 6;
-                ctx.beginPath(); ctx.moveTo(px + sz * Math.cos(ang), py + sz * Math.sin(ang)); ctx.lineTo(px + sz * Math.cos(ang + 2.5), py + sz * Math.sin(ang + 2.5)); ctx.lineTo(px + sz * Math.cos(ang - 2.5), py + sz * Math.sin(ang - 2.5)); ctx.closePath();
+                ctx.beginPath(); ctx.moveTo(px + sz * Math.cos(ang), py + sz * Math.sin(ang));
+                ctx.lineTo(px + sz * Math.cos(ang + 2.5), py + sz * Math.sin(ang + 2.5));
+                ctx.lineTo(px + sz * Math.cos(ang - 2.5), py + sz * Math.sin(ang - 2.5)); ctx.closePath();
                 ctx.fillStyle = e.color; ctx.fill();
             }
             for (const n of nodes) {
@@ -268,19 +315,27 @@ function higamyUI(o) {
                 else ctx.arc(cx, cy, s, 0, 2 * Math.PI);
                 ctx.closePath();
                 ctx.fillStyle = role.shape === 'ring' ? PAPER : role.color; ctx.fill();
-                ctx.strokeStyle = role.shape === 'ring' ? role.color : role.shape === 'star' ? INK : PAPER; ctx.lineWidth = role.shape === 'dot' ? 1 : 2; ctx.stroke();
-                if (n.id === hoverId || n.id === pinnedId) { ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(cx, cy, 13, 0, 2 * Math.PI); ctx.strokeStyle = '#8e2a1b'; ctx.lineWidth = 2.5; ctx.stroke(); }
+                ctx.strokeStyle = role.shape === 'ring' ? role.color : role.shape === 'star' ? INK : PAPER;
+                ctx.lineWidth = role.shape === 'dot' ? 1 : 2; ctx.stroke();
+                if (n.id === hoverId || n.id === pinnedId) {
+                    ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(cx, cy, 13, 0, 2 * Math.PI);
+                    ctx.strokeStyle = '#8e2a1b'; ctx.lineWidth = 2.5; ctx.stroke();
+                }
             }
             ctx.globalAlpha = 1; ctx.font = 'bold 13px Verdana, Arial, sans-serif';
             for (const n of nodes) {
                 const top = opt.roles[n.role].shape === 'star';
                 if (!top && !(rel && rel.nodes.has(n.id))) continue;
                 const [cx, cy] = P(n.x, n.y), ty = cy + (top ? -12 : 5);
-                ctx.lineWidth = 4; ctx.strokeStyle = PAPER; ctx.strokeText(n.name, cx + 13, ty); ctx.fillStyle = INK; ctx.fillText(n.name, cx + 13, ty);
+                ctx.lineWidth = 4; ctx.strokeStyle = PAPER; ctx.strokeText(n.name, cx + 13, ty); ctx.fillStyle = INK;
+                ctx.fillText(n.name, cx + 13, ty);
             }
             ctx.restore();
         }
-        const place = (e) => { const r = canvas.getBoundingClientRect(), k = canvas.width / (r.width || 1); return [(e.clientX - r.left) * k, (e.clientY - r.top) * k]; };
+        const place = (e) => {
+            const r = canvas.getBoundingClientRect(), k = canvas.width / (r.width || 1);
+            return [(e.clientX - r.left) * k, (e.clientY - r.top) * k];
+        };
         const nearest = (e) => {
             if (!view) return null;
             const [mx, my] = place(e);
@@ -296,11 +351,18 @@ function higamyUI(o) {
             tip.hidden = !n;
             if (!n) return;
             const box = canvas.getBoundingClientRect();
-            tip.textContent = n.name + ' (' + n.x + '|' + n.y + ') - ' + opt.roles[n.role].label;
-            tip.style.left = Math.max(0, Math.min(e.clientX - box.left + 14, box.width - tip.offsetWidth - 4)) + 'px'; tip.style.top = e.clientY - box.top + 14 + 'px';
+            if (tip.dataset.of !== String(n.id)) { tip.dataset.of = n.id; tip.innerHTML = opt.describe(n); }
+            // beside the pointer, on whichever side there is room, so that all of it can be read
+            const x = e.clientX - box.left, y = e.clientY - box.top, w = tip.offsetWidth, h = tip.offsetHeight,
+                bottom = $('map').closest('.hg-in').getBoundingClientRect().bottom - box.top;
+            tip.style.left = Math.max(0, x + 16 + w <= box.width ? x + 16 : x - 16 - w) + 'px';
+            tip.style.top = Math.max(0, y + 14 + h <= Math.min(box.height, bottom) ? y + 14 : y - 14 - h) + 'px';
         });
         canvas.addEventListener('mouseleave', () => { tip.hidden = true; if (hoverId != null) { hoverId = null; draw(); detail(); } });
-        canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.6, Math.min(20, zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2))); draw(); }, { passive: false });
+        canvas.addEventListener('wheel', (e) => {
+            e.preventDefault(); zoom = Math.max(0.6, Math.min(20, zoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+            draw();
+        }, { passive: false });
         canvas.addEventListener('mousedown', (e) => { drag = { x: e.clientX, y: e.clientY, panX, panY, moved: false }; });
         window.addEventListener('mousemove', (e) => {
             if (!drag || !view) return;
@@ -320,11 +382,13 @@ function higamyUI(o) {
         return {
             set(newNodes, newEdges) {
                 nodes = newNodes.slice().sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role)); edges = newEdges;
-                byId = new Map(nodes.map((n) => [n.id, n])); zoom = 1; panX = 0; panY = 0; hoverId = null; pinnedId = null;
+                byId = new Map(nodes.map((n) => [n.id, n])); zoom = 1; panX = 0; panY = 0; hoverId = null; pinnedId = null; tip.hidden = true;
+                delete tip.dataset.of;
                 draw(); detail();
             },
         };
     }
 
-    return { root, $, esc, fmt, idAttr, field, section, more, button, empty, stats, goPanel, table, rowsOf, markRow, build, showTab, onTab, show, stop, message, log, progress, onPress, copyButton, mapHtml, villageMap };
+    return { root, $, esc, fmt, idAttr, field, section, more, button, empty, stats, goPanel, table, rowsOf, markRow, build, showTab, show, stop,
+        unstop, message, log, progress, onPress, copyButton, mapHtml, villageMap };
 }

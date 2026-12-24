@@ -21,8 +21,7 @@ function maxLevelStats(v) {
 
 /*
  * senders: [{id, name, x, y, mint (index into mints), mer (merchants), cap (warehouse capacity per resource),
- *            prod (what its mines produce, loads per hour; optional),
- *            stock [wood, clay, iron] held now and prodBy [wood, clay, iron] per hour (both only for opt.fromStock)}]
+ *            stock [wood, clay, iron] held now, prodBy [wood, clay, iron] made by its mines per hour}]
  * mints:   [{id, name, x, y}]
  * Returns {routes, manual, unroutable, stats}. Each route: {from, to (sender or mint), toMint, role, k, wood, clay, iron, hop}.
  */
@@ -32,14 +31,12 @@ function planNetwork(senders, mints, opt) {
     //           packsPct get a stop as well (simulated: no different at the planned rate, clearly better above it).
     // minSave:  a village only sends to a stop if that trip is at least this many fields shorter than going direct.
     // detour:   ... and only if the path through the stop is at most this much longer than the straight line.
-    // fromStock: overnight mode. No packs and nobody pulling by hand: each village has to send what it holds now,
-    //           plus what its mines add, within `hours`. Routes go to the villages with the most to send.
-    const o = Object.assign({ packsPct: 300, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, ratio: [1, 1, 1], headroom: 1.15, minSave: 2, detour: 1.15, tickLossMin: 2, pullEveryMin: 30, awakeFrac: 16 / 24, fromStock: false }, opt || {});
+    // directOnly: no stops at all, every route goes straight to the mint.
+    const o = Object.assign({ packsPct: 100, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, ratio: [28, 30, 25], headroom: 1.15, minSave: 2,
+        detour: 1.15, tickLossMin: 2, pullEveryMin: 30, awakeFrac: 16 / 24, directOnly: false }, opt || {});
     const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     const tmin = (a, b) => Math.max(1, Math.round(D(a, b) * o.mpf));         // one-way minutes
     const cyc = (a, b) => (2 * tmin(a, b) + o.tickLossMin) / 60;              // hours per round trip
-    // loads (1000 resources) per hour a village has to send to keep up: its share of the packs plus its own mines
-    const lamAt = (s, pct) => ((pct / 100) * 3 * s.cap) / o.hours / 1000 + (s.prod || 0);
     // A delivery fills k merchants exactly: wood and clay by the ratio (rounded down), iron takes the rest.
     const parts = o.ratio[0] + o.ratio[1] + o.ratio[2];
     const sizeOf = (s) => {
@@ -47,21 +44,21 @@ function planNetwork(senders, mints, opt) {
         const wood = Math.floor((load * o.ratio[0]) / parts), clay = Math.floor((load * o.ratio[1]) / parts);
         return { k, a: [wood, clay, load - wood - clay] };
     };
-    // Overnight mode: loads per hour the village must send to be empty at the end. Only whole deliveries count,
-    // so a village that is short of one resource has less to send than its total suggests.
-    const stockRate = (s) => {
-        const z = sizeOf(s), have = (i) => (s.stock ? s.stock[i] : 0) + (s.prodBy ? s.prodBy[i] : 0) * o.hours;
-        return (Math.max(0, Math.floor(Math.min(have(0) / z.a[0], have(1) / z.a[1], have(2) / z.a[2]))) * z.k) / o.hours;
+    // What a village has to send per hour to keep up, in loads of 1000 resources: over a day, what it holds now, the
+    // packs and what its mines make. The more packs, the less the resources held now matter. Only what fits the
+    // proportion of a delivery counts: without clay, a village cannot send its wood and iron in coin ratio either.
+    const lamAt = (s, pct) => {
+        const z = sizeOf(s), have = (i) => s.stock[i] + (pct / 100) * s.cap + s.prodBy[i] * o.hours;
+        return (Math.min(have(0) / z.a[0], have(1) / z.a[1], have(2) / z.a[2]) * z.k) / o.hours;
     };
-    const headroom = o.fromStock ? 1 : o.headroom;
 
     const unroutable = senders.filter((s) => Math.floor(s.mer / o.chunks) < 1);
     const V = senders.filter((s) => Math.floor(s.mer / o.chunks) >= 1).map((s, idx) => {
         const m = mints[s.mint];
-        const lam = o.fromStock ? stockRate(s) : lamAt(s, o.packsPct * headroom);
+        const lam = lamAt(s, o.packsPct * o.headroom);
         const cm = cyc(s, m);
         const pull = (Math.ceil((2 * tmin(s, m) + 1) / o.pullEveryMin) * o.pullEveryMin) / 60;
-        const manualCap = o.fromStock ? 0 : (s.mer * o.awakeFrac) / pull;
+        const manualCap = (s.mer * o.awakeFrac) / pull;
         return Object.assign({}, s, {
             idx, dm: D(s, m), lam, capOut: s.mer / cm, direct: Math.min(lam, s.mer / cm),
             struggling: lam * cm > s.mer + 1e-9, manualCap, manualRate: Math.min(lam, manualCap),
@@ -69,17 +66,17 @@ function planNetwork(senders, mints, opt) {
     });
     const N = V.length;
     const nManual = Math.max(0, N - o.maxRoutes);
-    const byDist = V.slice().sort((a, b) => a.dm - b.dm || a.id - b.id);
-    // Which villages go without a route when there are more villages than routes. Normally the ones nearest
-    // their mint, because those are pulled by hand. Overnight nobody pulls, so it is the ones with least to send.
-    const manualOrder = o.fromStock ? V.slice().sort((a, b) => a.direct - b.direct || a.dm - b.dm || a.id - b.id) : byDist;
+    // When there are more villages than routes, the ones nearest their mint go without, because those are quickly
+    // emptied by hand.
+    const manualOrder = V.slice().sort((a, b) => a.dm - b.dm || a.id - b.id);
     const manualRank = new Map(manualOrder.map((v, i) => [v.idx, i]));
     const strugglers = V.filter((v) => v.struggling);
 
     // Possible stops for each struggling village: nearer the same mint, a worthwhile saving, and close to the straight line
     const cand = new Map();
     for (const f of strugglers) {
-        cand.set(f.idx, V.filter((j) => j.mint === f.mint && !j.struggling && j.idx !== f.idx && j.dm <= f.dm - 0.5 && f.dm - D(f, j) >= Math.max(o.minSave, 1e-9) && D(f, j) + j.dm <= o.detour * f.dm)
+        cand.set(f.idx, V.filter((j) => j.mint === f.mint && !j.struggling && j.idx !== f.idx && j.dm <= f.dm - 0.5 &&
+            f.dm - D(f, j) >= Math.max(o.minSave, 1e-9) && D(f, j) + j.dm <= o.detour * f.dm)
             .map((j) => ({ j: j.idx, x: Math.min(f.lam, f.mer / cyc(f, j)) })));
     }
 
@@ -125,7 +122,11 @@ function planNetwork(senders, mints, opt) {
                     const na = cb ? opts.get(fa.idx).find((c) => c.j === cb.j) : null;
                     const nb = ca ? opts.get(fb.idx).find((c) => c.j === ca.j) : null;
                     if ((cb && !na) || (ca && !nb)) continue;
-                    const total = () => { let t = 0; for (const j of new Set([ca, cb].filter(Boolean).map((c) => c.j))) t += out(j, 0); return t + (target.get(fa.idx) ? 0 : fa.direct) + (target.get(fb.idx) ? 0 : fb.direct); };
+                    const total = () => {
+                        let t = 0;
+                        for (const j of new Set([ca, cb].filter(Boolean).map((c) => c.j))) t += out(j, 0);
+                        return t + (target.get(fa.idx) ? 0 : fa.direct) + (target.get(fb.idx) ? 0 : fb.direct);
+                    };
                     const before = total();
                     remove(fa); remove(fb); add(fa, na); add(fb, nb);
                     if (total() > before + 1e-6) improved = true;
@@ -153,16 +154,19 @@ function planNetwork(senders, mints, opt) {
             res = assign(allowed, manualSet);
             const worst = Math.max(-1, ...[...manualSet].map((i) => manualRank.get(i)));
             const used = new Set([...allowed].filter((i) => res.nFeed[i] > 0));
-            const violates = [...allowed].some((i) => !used.has(i) && manualRank.get(i) < worst);
+            // too few without a route (every village was a possible stop) would mean more routes than allowed
+            const violates = manualSet.size < nManual || [...allowed].some((i) => !used.has(i) && manualRank.get(i) < worst);
             allowed = used;
             if (!violates) break;
         }
         return { res, manualSet, stops: allowed };
     }
     let best = null;
-    for (const radius of [0, 3, 4, 5, 6, 7.5, 9, 12, Infinity]) {
+    for (const radius of o.directOnly ? [0] : [0, 3, 4, 5, 6, 7.5, 9, 12, Infinity]) {
         const s = solve(radius);
-        if (!best || s.res.total > best.res.total + 1e-6 || (Math.abs(s.res.total - best.res.total) <= 1e-6 && s.stops.size < best.stops.size)) best = s;
+        if (s.manualSet.size < nManual) continue;               // never more routes than allowed; radius 0 always fits
+        if (!best || s.res.total > best.res.total + 1e-6 ||
+            (Math.abs(s.res.total - best.res.total) <= 1e-6 && s.stops.size < best.stops.size)) best = s;
     }
 
     const routes = [];
@@ -171,15 +175,19 @@ function planNetwork(senders, mints, opt) {
         const c = best.res.target.get(v.idx);
         const to = c ? V[c.j] : mints[v.mint];
         const z = sizeOf(v);
-        routes.push({ from: v, to, toMint: !c, role: best.stops.has(v.idx) ? 'stop' : c ? 'feeder' : 'direct', k: z.k, wood: z.a[0], clay: z.a[1], iron: z.a[2], hop: D(v, to) });
+        routes.push({ from: v, to, toMint: !c, role: best.stops.has(v.idx) ? 'stop' : c ? 'feeder' : 'direct', k: z.k, wood: z.a[0], clay: z.a[1],
+            iron: z.a[2], hop: D(v, to) });
     }
     const rank = { stop: 0, direct: 1, feeder: 2 };                             // forwarding routes first, feeds last
     routes.sort((p, q) => rank[p.role] - rank[q.role] || p.from.mint - q.from.mint || p.from.dm - q.from.dm);
     const manual = [...best.manualSet].map((i) => V[i]).sort((p, q) => p.mint - q.mint || p.dm - q.dm);
-    // Share of the packs the finished network keeps up with at a given pack rate, by the same model.
+    // Share of what fits the proportion of a delivery that the finished network gets to the mint in a day, by the same
+    // model. Villages with too few merchants for a route count as sending nothing.
     const keptUpAt = (pct) => {
         const inflow = new Float64Array(N);
         let total = 0, need = 0;
+        for (const s of unroutable) need += (Math.min(...o.ratio.map((part,
+            i) => (s.stock[i] + (pct / 100) * s.cap + s.prodBy[i] * o.hours) / part)) * parts) / 1000 / o.hours;
         for (const v of V) {
             need += lamAt(v, pct);
             const c = best.manualSet.has(v.idx) ? null : best.res.target.get(v.idx);
@@ -191,14 +199,12 @@ function planNetwork(senders, mints, opt) {
         }
         return need ? (100 * total) / need : 0;
     };
-    // Overnight mode: how much there is to send, and how much of it the network gets to the mints in time.
-    const toSend = V.reduce((s, v) => s + v.lam, 0), share = toSend ? (100 * best.res.total) / toSend : 0;
     return {
         routes, manual, unroutable,
         stats: {
-            villages: N, routes: routes.length, stops: best.stops.size, feeders: routes.filter((r) => r.role === 'feeder').length, direct: routes.filter((r) => r.role === 'direct').length, manual: manual.length, strugglers: strugglers.length,
-            estimate: o.fromStock ? share : keptUpAt(o.packsPct), estimateAbove: o.fromStock ? share : keptUpAt(o.packsPct * headroom),
-            toSend: toSend * o.hours * 1000, sent: best.res.total * o.hours * 1000,
+            villages: N, routes: routes.length, stops: best.stops.size, feeders: routes.filter((r) => r.role === 'feeder').length,
+                direct: routes.filter((r) => r.role === 'direct').length, manual: manual.length, strugglers: strugglers.length,
+            estimate: keptUpAt(o.packsPct),
         },
     };
 }

@@ -49,10 +49,14 @@ The wording below is a summary. Re-read the first two pages before each submissi
 
 ## How we apply this (our reading, not the official wording)
 - **One press sends at most one request that changes something.** A read to confirm the result may follow it.
-- **Opening a script reads nothing.** Reading game pages starts when the player presses a button.
-- **Stop on any failure.** No retry. Say what stopped and ask the player to refresh. If a bot check page comes back, stop like any other failure: no sound, no notification, nothing that reacts to it.
+- **Running a script may read the village and group list, nothing more** (Will's decision, 24 Dec 2026). The player starts the script, so it is a direct action, but it is up to three requests from one click, and a reviewer may object. If they do, call `mints.readFirst()` from a button instead of at the end of the script.
+- **Stop on any failure.** No answer counts as a failure: 20 seconds for something that changes the game, 45 seconds for reading a page. Nothing is tried again by itself. Say what stopped. The Delivery Planner stays stopped until the page is refreshed. Mint Pull's button changes to "Recalculate sends" (Will's request): a new press reads everything again and makes a new plan, and never repeats the failed request as it was. A key that was held down when it failed does not count as that press. If a bot check page comes back, stop like any other failure: no sound, no notification, nothing that reacts to it.
 - **Holding Enter is a grey area.** A held key repeats, so one press can send many requests. The approved Resource Balancer works this way, but the outdated page forbids it for Farm Assistant scripts. Mention it openly in the submission.
+- **Words like "captcha" in the code.** `request` in `kit/game.js` looks for them, only to stop as for any wrong page. A reviewer searching for them will find this, so the descriptions mention it.
+- **Changing a game function.** Mint Pull adds a function after `TWMap.mapHandler.spawnSector` to draw on the map. This is declared in its description, and the MIT licence text of Map SDK is in the code, because the way the canvases are placed follows it.
+- **Desktop only.** Both scripts refuse to start when `game_data.device` is not `desktop`.
 - **Images:** use inline SVG or the game's own images, never another site.
+- **No reassuring text in the window (Will's rule),** such as "Nothing is sent by itself". Keep that for the header comment and the description, which the reviewer reads.
 - **Help in every script (Will's rule).** What it does, how to use it, the settings, what happens if it stops, and what it needs. The UI kit refuses to start without help text, adds it as the last tab, and opens it from the title bar.
 - **Logo:** `../Assets/higamyLogo.webp` is the full-size original. Scripts carry a 72 x 72 copy inside the code as a data URI (`LOGO` in `templates/index.html`; the build puts it in), with a comment saying what it is. The licence and the rights declaration cover the logo too, so only submit it if higamy has the rights to the artwork.
 
@@ -66,8 +70,9 @@ The wording below is a summary. Re-read the first two pages before each submissi
 - [ ] One file, readable, with no `getScript`, `import`, `eval` or outside URL
 - [ ] No cookies, no Premium Exchange, no troop or rally point code, no Loot Assistant
 - [ ] Every request that changes something needs its own press
-- [ ] Nothing is requested on opening
-- [ ] At least 200 ms between requests, and a stop on any failure
+- [ ] Nothing is requested on opening, except the village and group list (say so in the description)
+- [ ] At least 200 ms between requests, and a stop on any failure or missing answer
+- [ ] No code line much over 150 characters, apart from texts and styles
 - [ ] All player settings are in the interface and are remembered
 - [ ] Premium need stated in the interface and the description
 - [ ] Header comment filled in (name, version, date, author, description, change log)
@@ -85,24 +90,31 @@ Will chose template B, the parchment window: it floats over any game page, so it
 | `submit/` | **Generated.** One self-contained file per script to paste in, and a description next to it |
 
 - Edit `kit/` and `src/`, never `submit/*.js`. Then run `node build.js`: it replaces each `// @include` line with that file, writes `submit/`, and checks the result against the rules (outside addresses, `eval`, cookies, timers that repeat, forbidden screens, header).
+- Village names come from the game and can contain HTML: use `esc()` or `textContent`, always.
+- Never recognise anything by its English text. Bonus villages are read from the icon class: `bonus_icon_1`, `_2`, `_3` = wood, clay, iron; `_8` = all three; `_9` = storage and merchants (checked on the saved pages).
+- Page links (`.paged-nav-item`) are also there when the list is complete. Use `otherPages(doc)`: it returns none if the selected entry beside them is "all" and not a number.
 - A new script goes in `src/` and in the `SCRIPTS` list in `build.js`.
 - For a new version, change the version in the header comment and in the `higamyUI` call, and add a change log line. The build fails if the two versions differ.
 - Settings are kept per world and player as `higamy_<world>_<player id>_<script>_...`. The chosen mints, the village list, world settings and mine levels are shared by all scripts.
 
 ## The scripts
 
-### Fast Pull (from `../Unapproved/mintSends.js`)
+### Mint Pull (from `../Unapproved/mintSends.js`; called Fast Pull at first)
 One list of mint villages and groups, and a choice between two modes:
 - **Pre-mint** (`planPreMint`): fills the villages nearest the mints up to a warehouse limit. The furthest villages are paired with the nearest room, then each sender gets the receivers closest to it. A send must bring resources at least 4 fields nearer (2 in `mintSends.js`): same coins, fewer requests.
 - **Minting now** (`planMintNow`): pulls only into the mint villages (Will's rule). Villages that cannot carry everything load what the mint will be shortest of when they arrive, and nothing is sent that the mint could neither use nor store.
 
+The mint villages are always filled too in a pre-mint, so automatic minting must be off (said in the Help). Every village that sends nothing gets a reason from the planning code (`why`), which the map shows at the pointer and the Villages tab lists.
+
+Merchants left over after the pairing (above all when few are at home) are then filled with whatever fits, in villages that already receive something if possible. On the saved page this went from 87 to 282 sending villages and 2,273 to 2,605 merchants, in the same 5 requests. With all merchants at home it changes almost nothing (+0.4%).
+
 Simulated on the saved villages, coins compared with the pulls of `mintSends.js` without forwarding and without a pre-mint:
 
-| Case | Old pre-mint and pulls | Fast Pull |
+| Case | Old pre-mint and pulls | Mint Pull |
 |---|---|---|
 | 24 h, 300% packs, hourly pre-mint waves | +7.3% | +14.2% |
-| 8 h, 100% packs, 3 waves | +12.3% | +22.0% |
-| 4 h, no packs, 1 wave | +12.4% | +19.1% |
+| 8 h, 100% packs, 3 waves | +12.3% | +21.9% |
+| 4 h, no packs, 1 wave | +12.4% | +19.2% |
 | 24 h, no packs, 3 waves | +0.4% | +0.3% |
 
 Pulling only into the mints costs nothing worth having: against forwarding through nearer villages it makes between 0.9% fewer and 2.4% more coins, with far fewer requests.
@@ -110,12 +122,39 @@ Pulling only into the mints costs nothing worth having: against forwarding throu
 It is not based on `optiMintMulti.js`, because that is a patched copy of secundum's optiMint2 and would need their permission.
 
 ### Delivery Planner (from `../Unapproved/deliveryPlanner.js`)
-Same network planning. Changed for the library: reads nothing on opening, checks the route list every 10 routes instead of every route (27 reads instead of 250 for 250 routes), puts your own group back after every step, and plans with the market and warehouse levels the villages really have unless the player ticks "market 25 and warehouse 30".
+Changed for the library: reads the villages and groups when it is run, checks the route list every 10 routes instead of every route (27 reads instead of 250 for 250 routes), puts your own group back after every step, and plans with the market and warehouse levels the villages really have unless the player ticks "market 25 and warehouse 30".
+
+Changed on 24 Dec 2026 at Will's request:
+- **Fewer settings.** The route limit (250) and the check every 10 routes are constants at the top of `src/deliveryPlanner.js`. Overnight mode is gone; "Only deliver direct to mint village" (`directOnly`) plans without stops. Defaults: coin ratio, 100% packs. Settings are saved under `options`, so that old saved values do not override the new defaults.
+- **Sleep per day** was a constant for a few hours and is a setting again (Fine tuning, default 8), at Will's request. On the saved villages, with stops allowed and hand emptying every 30 minutes, 0 to 10 hours changes no routes up to 300% packs, and 7 of 250 at 400%. 12 hours changes 3 at 200%, 23 at 300% and 7 at 400%. With "only direct" it never changes the routes, only the estimate.
+- **Current resources count.** A village's load for the day is what it holds now + packs + mine output, per resource, and only as much as fits the proportion of a delivery (`lamAt`). The more packs, the smaller the part of the current stock. The old planner ignored the stock unless Overnight was ticked.
+
+Simulated for a day on the saved villages (`sim_routes.js`), coin ratio, coins compared with the old planning that ignored the stock:
+
+| Packs per day | As saved (half the villages under 15% full) | Every village 90% full | Only direct, as saved |
+|---|---|---|---|
+| 0% and 100% | the same | the same | the same |
+| 200% | the same | +0.4% | -0.3% |
+| 300% | +0.4% | +0.2% | -2.8% |
+| 400% | +0.4% | not run | -0.5% |
+
+So counting the stock is right but makes little difference: up to 100% packs nearly every village keeps up on its own anyway. In equal amounts at 300% it was 0.2% worse.
+
+### Review of 24 Dec 2026
+A separate agent read the rules, the requirements and the code, and tested both scripts. What it found is fixed and tested. The faults worth remembering:
+- The planner could plan all 312 villages as routes when every one of them could keep up as a stop (100% packs, emptied every 120 minutes). `planNetwork` now never returns more than `maxRoutes`.
+- A read that never got an answer blocked the request queue for good.
+- "All routes of this plan exist" also appeared when they existed with other amounts. It now says how many differ.
+
+Left as it is: closing the window in the middle of a plan leaves another village group selected in the game, because putting it back would need a request after the player closed the script. The next plan puts it back.
 
 ## Tests
-Outside the repo, because they hold Will's villages: `C:\Users\wshig\Documents\Will\Code\Web\TW\Deliveries\tests`.
-- `sh run_library_tests.sh [fastpull|planner]`: runs the files in `submit/` against a fake game (about a minute). Run `node build.js` first.
-- `node fast_pull_core_test.js`: random worlds against the planning code. `node sim_fast_pull.js 0..3`: the simulations above.
+Outside the repo, because they hold Will's villages: `\TW\Deliveries\tests` (the `\TW\` folder outside this repo).
+- `sh run_library_tests.sh [mintpull|planner|core]`: runs the files in `submit/` against a fake game, and the planning code on random worlds and the saved villages (2 to 3 minutes, seven parts at a time). Run `node build.js` first, and not while the tests run.
+- `node plan_limits_test.js`: never more than 250 routes in 72 combinations of settings, and no merchant left at home that could still carry a full load.
+- `node sim_routes.js <packs %> <coin|equal> [every village this full, %]`: a day with a finished route network, minute by minute (the table above).
+- The test helpers wait for the scripts' own request queue, not for a time without requests, so a busy computer does not make them fail.
+- `node mint_pull_core_test.js`: random worlds against the planning code. `node sim_mint_pull.js 0..3`: the simulations above.
 - `node make_library_page.js library_mock.html`: a page to look at the scripts in a browser. Do this after changing the kit, since the tests cannot see the layout.
 
 Neither script has been run in the real game yet. Still to check there: the layout of the transports page (`mode=trader&type=inc`), and drawing on the real game map.

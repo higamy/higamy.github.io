@@ -12,10 +12,11 @@ You see the whole network as a list and on a map before anything is created. Eac
 
 ## Notes for the reviewer
 - **Actions:** one press is one new trading route, sent with the same fields as the game's own "new trading route" form. There is no timer and no automatic creation.
-- **Confirming:** the script reads the route list to check that routes really exist: after the first route, then after every 10 (the player can change this), and after the last.
+- **Confirming:** the script reads the route list to check that routes really exist: after the first route, then after every 10, and after the last.
 - **Enter key:** Enter works only while the create button is selected. If it is held down, the browser repeats the key and each repeat counts as a press, always one request after the other. This is how the approved Resource Balancer works. If you do not want this, it is one small function (`onPress`) and can be removed.
-- **Requests:** opening the script requests nothing. "Read my villages" makes 3 requests the first time. A plan makes about 5 for two mint villages. Requests go out one at a time with at least 250 ms between them.
+- **Requests:** running the script reads the village and group list, so the player can choose their mints: 3 read-only requests the first time, 2 after that. It changes nothing in the game. A plan makes about 5 more for two mint villages. Requests go out one at a time with at least 250 ms between them.
 - **World settings** are read once per world and kept in `localStorage`. Mine levels are kept for 12 hours.
-- **Failures:** after any failed request, any page other than the expected one, or a route that does not appear in the list, everything stops until the page is refreshed. Nothing is tried again.
+- **Failures:** after any failed request, a request that gets no answer, any page other than the expected one, or a route that does not appear in the list, everything stops until the page is refreshed. Nothing is tried again.
+- **Bot check:** the code looks for words like "captcha" in the pages it reads, only to stop the way it does for any other unexpected page. It does not react to a bot check in any other way.
 - **Outside requests:** none. The logo is a small image inside the code.
 - **Not used:** cookies, Premium Exchange, troops, rally point, Loot Assistant.
