@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Script templates</title>
+<!-- Mock-ups to choose the shared look of the Script Library scripts. Sample data only; nothing talks to the game. -->
+<style>
+/* ---------- the chooser bar (not part of any template) ---------- */
+:root { --bar: 54px; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+#bar { position: sticky; top: 0; z-index: 1000; min-height: var(--bar); background: #16191d; color: #e9ecef; font: 13px/1.3 system-ui, sans-serif; display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; padding: 9px 16px; }
+#bar .grp { display: flex; align-items: center; gap: 4px; }
+#bar .grp > span { color: #9aa4af; margin-right: 4px; }
+#bar button { font: inherit; color: #e9ecef; background: #2a2f36; border: 1px solid #3b424b; border-radius: 4px; padding: 5px 10px; cursor: pointer; }
+#bar button[aria-pressed="true"] { background: #e9ecef; color: #16191d; border-color: #e9ecef; font-weight: 600; }
+#bar button:focus-visible { outline: 2px solid #7cb7ff; outline-offset: 1px; }
+#note { background: #22272d; color: #cfd6dd; font: 13px/1.5 system-ui, sans-serif; padding: 9px 16px; }
+#note b { color: #fff; }
+
+/* ---------- a stand-in for the game page ---------- */
+#game { position: relative; min-height: 940px; background: #6b4a26; font: 12px Verdana, Arial, sans-serif; color: #2f1d08; padding: 14px 0 40px; overflow: hidden; }
+#game a { color: #603000; }
+.g-top { max-width: 1040px; margin: 0 auto; background: #c1a264; border: 1px solid #7d510f; padding: 7px 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; font-weight: bold; }
+.g-main { max-width: 1040px; margin: 8px auto 0; background: #f4e4bc; border: 1px solid #7d510f; padding: 10px; min-height: 860px; }
+.g-main h2 { font-size: 18px; margin: 0 0 10px; }
+.g-map { height: 520px; max-width: 700px; border: 1px solid #7d510f; }
+.g-map svg { display: block; width: 100%; height: 100%; }
+.g-text { max-width: 700px; }
+/* what the game's own stylesheet gives a script for free: table.vis and .btn */
+#game table.vis { border-collapse: separate; border-spacing: 2px; background: #f4e4bc; }
+#game table.vis th { background: #c1a264; text-align: left; padding: 4px 6px; font-size: 12px; }
+#game table.vis td { background: #f8edd0; padding: 4px 6px; }
+#game .btn { font: bold 12px Verdana, Arial, sans-serif; color: #fff; background: linear-gradient(#947a62, #7b5c3d 22%, #6c4824 30%); border: 1px solid #2b1a08; border-radius: 5px; padding: 4px 10px; cursor: pointer; }
+#game .btn:hover { background: linear-gradient(#a98d73, #8a6a49 22%, #7a5530 30%); }
+#game .btn:disabled { background: #a99b88; cursor: default; }
+
+/* ---------- the shared parts, used by every template ---------- */
+.hg { --ink: #2f1d08; --soft: #6a4d28; --paper: #f4e4bc; --light: #fff8e6; --line: #d3b983; --gold: #c1a264; --wood: #603000; --seal: #8e2a1b; --ok: #3f6b1f; --bad: #9c1c0d; color: var(--ink); font: 12px/1.45 Verdana, Arial, sans-serif; }
+.hg h3, .hg h4, .hg p { margin: 0; }
+.hg button, .hg input, .hg select { font: inherit; }
+.hg :focus-visible { outline: 2px solid var(--seal); outline-offset: 2px; }
+.hg-logo { flex: none; display: block; width: 36px; height: 36px; border: 1px solid #2b1a08; border-radius: 6px; }
+.hg-name { font-weight: bold; font-size: 14px; }
+.hg-ver { color: var(--soft); font-weight: normal; font-size: 11px; }
+.hg-tool { background: none; border: 0; padding: 2px 7px; color: var(--wood); font-weight: bold; font-size: 14px !important; cursor: pointer; border-radius: 3px; }
+.hg-tool:hover { background: rgba(96, 48, 0, .16); }
+.hg input[type=text], .hg input[type=number], .hg input[type=datetime-local], .hg select { background: #fff; color: var(--ink); border: 1px solid #a98b55; border-radius: 3px; padding: 4px 6px; max-width: 100%; }
+.hg input[type=number] { width: 68px; text-align: right; }
+.hg-unit { color: var(--soft); margin-left: 5px; }
+.hg-help { color: var(--soft); font-size: 11px; }
+.hg-choice { display: flex; gap: 6px; align-items: baseline; padding: 1px 0; }
+.hg-main { font-weight: bold !important; font-size: 13px !important; color: #fff; background: var(--wood); border: 1px solid #2b1a08; border-radius: 5px; padding: 9px 18px; cursor: pointer; }
+.hg-main:hover { background: #7a4210; }
+.hg-main:disabled { background: #a99b88; border-color: #8d7f6b; cursor: default; }
+.hg-second { background: var(--light); color: var(--wood); border: 1px solid #a98b55; border-radius: 5px; padding: 6px 12px; cursor: pointer; font-weight: bold !important; }
+.hg-second:hover { background: #fff; }
+.hg-bar { height: 10px; background: var(--light); border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.hg-bar i { display: block; height: 100%; background: var(--ok); }
+.hg-stop { background: var(--bad); color: #fff; padding: 9px 12px; border-radius: 4px; }
+.hg-stop b { display: block; font-size: 13px; }
+.hg-stats { display: flex; flex-wrap: wrap; gap: 0; border: 1px solid var(--line); border-radius: 4px; background: var(--light); }
+.hg-stats div { flex: 1 1 110px; padding: 7px 12px; border-right: 1px solid var(--line); font-size: 11px; color: var(--soft); }
+.hg-stats div:last-child { border-right: 0; }
+.hg-stats b { display: block; font-size: 17px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.hg-scroll { overflow: auto; border: 1px solid var(--line); border-radius: 4px; background: var(--light); }
+.hg-list { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.hg-list th { position: sticky; top: 0; background: var(--gold); text-align: left; padding: 5px 8px; white-space: nowrap; }
+.hg-list td { padding: 4px 8px; border-top: 1px solid #ecdcb4; white-space: nowrap; }
+.hg-list .n { text-align: right; }
+.hg-list tr.done td { background: #dcefc4; }
+.hg-list tr.next td { background: #ffe39a; font-weight: bold; }
+.hg-list tr.bad td { background: #f3c3b8; font-weight: bold; }
+.hg-map { display: block; width: 100%; background: var(--light); border: 1px solid var(--line); border-radius: 4px; }
+.hg-key { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 11px; color: var(--soft); margin-top: 5px; }
+.hg-key i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+.hg-empty { border: 1px dashed #b99a5f; border-radius: 4px; padding: 26px 18px; text-align: center; color: var(--soft); }
+.hg-foot { color: var(--soft); font-size: 11px; display: flex; flex-wrap: wrap; gap: 3px 14px; justify-content: space-between; }
+
+/* ---------- A: In the page ---------- */
+.a { margin-bottom: 14px; }
+.a .top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.a .top .hg-name { font-size: 18px; }
+.a .top .sp { margin-left: auto; }
+.a .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 4px 10px; align-items: start; }
+.a table.vis { width: 100%; }
+.a table.form td:last-child { width: 1%; white-space: nowrap; }
+.a table.form td.wide { width: auto; white-space: normal; }
+.a .act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 8px 2px; }
+.a .act .hg-bar { flex: 1 1 160px; border-radius: 0; }
+.a .hg-stats, .a .hg-scroll, .a .hg-map, .a .hg-empty, .a .hg-stop { border-radius: 0; }
+.a .out { display: grid; grid-template-columns: minmax(240px, 5fr) 7fr; gap: 10px; margin-top: 8px; align-items: start; }
+.a .hg-foot { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+
+/* ---------- B: Parchment window ---------- */
+.b { position: absolute; left: 50%; top: 46px; transform: translateX(-50%); width: min(780px, calc(100% - 24px)); background: #e3d5b3; border: 5px solid var(--wood); border-radius: 10px; box-shadow: 0 12px 40px rgba(20, 8, 0, .5); }
+.b .top { display: flex; align-items: center; gap: 10px; background: var(--gold); padding: 9px 12px; cursor: move; border-radius: 4px 4px 0 0; }
+.b .top .hg-name { font-size: 19px; }
+.b .top .sp { margin-left: auto; }
+.b .tabs { display: flex; gap: 4px; background: var(--gold); padding: 0 12px; }
+.b .tabs button { border: 0; background: rgba(255, 248, 230, .45); color: var(--wood); font-weight: bold; padding: 7px 16px; border-radius: 6px 6px 0 0; cursor: pointer; }
+.b .tabs button[aria-selected="true"] { background: #e3d5b3; }
+.b .in { padding: 14px; display: grid; gap: 12px; }
+.b fieldset { border: 1px solid var(--gold); border-radius: 6px; margin: 0; padding: 8px 12px 12px; background: rgba(255, 248, 230, .5); min-width: 0; }
+.b legend { font-weight: bold; padding: 0 8px; }
+.b .sets { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.b .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; padding: 6px 0; }
+.b .row.wide { grid-template-columns: 1fr; }
+.b .row .hg-help { grid-column: 1 / -1; }
+.b .go { display: grid; justify-items: center; gap: 8px; text-align: center; background: var(--light); border: 1px solid var(--gold); border-radius: 8px; padding: 14px; }
+.b .go .hg-main { font-size: 16px !important; padding: 11px 30px; background: var(--ok); }
+.b .go .hg-main:hover { background: #4d8027; }
+.b .go .hg-main:disabled { background: #a99b88; }
+.b .go .hg-bar { width: 100%; height: 16px; border-radius: 8px; }
+.b .mapbox { max-width: 520px; width: 100%; margin: 0 auto; }
+.b .hg-foot { padding: 0 14px 12px; }
+
+/* ---------- C: Side panel ---------- */
+.c { position: absolute; right: 0; top: 0; width: 420px; max-width: 100%; background: var(--paper); border-left: 4px solid var(--wood); box-shadow: -8px 0 26px rgba(20, 8, 0, .4); display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; height: calc(100vh - var(--used, 110px)); min-height: 520px; max-height: 100%; }
+.c:not(.wide) .hg-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
+.c:not(.wide) .hg-stats div { background: var(--light); border: 0; }
+.c:not(.wide) .hg-list th:last-child, .c:not(.wide) .hg-list td:last-child { display: none; }
+.c.wide { width: min(860px, 100%); }
+.c .top { display: flex; align-items: center; gap: 9px; background: var(--wood); color: #fdf1d2; padding: 9px 12px; }
+.c .top .hg-ver { color: #d9bf8c; }
+.c .top .sp { margin-left: auto; }
+.c .top .hg-tool { color: #fdf1d2; }
+.c .top .hg-tool:hover { background: rgba(255, 255, 255, .16); }
+.c .steps { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--gold); }
+.c .steps button { border: 0; background: none; color: var(--wood); padding: 9px 6px; cursor: pointer; border-bottom: 3px solid transparent; }
+.c .steps button[aria-current="step"] { background: var(--paper); font-weight: bold; border-bottom-color: var(--seal); }
+.c .steps button:disabled { color: #8a6b3a; cursor: default; }
+.c .body { overflow: auto; padding: 14px; display: grid; gap: 14px; align-content: start; }
+.c.wide .body.two { grid-template-columns: 5fr 6fr; }
+.c.wide .body.two > .full { grid-column: 1 / -1; }
+.c.wide .body.set { grid-template-columns: 1fr 1fr; }
+.c section h4 { font-size: 13px; border-bottom: 1px solid var(--line); padding-bottom: 4px; margin-bottom: 4px; }
+.c .row { display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; align-items: center; padding: 6px 0; }
+.c .row.wide { grid-template-columns: 1fr; }
+.c .row .hg-help { grid-column: 1 / -1; }
+.c .foot { border-top: 1px solid var(--line); background: #ead6a4; padding: 11px 14px; display: grid; gap: 8px; }
+.c .foot .hg-main { width: 100%; }
+.c .foot .line { display: flex; justify-content: space-between; gap: 10px; }
+.c .nextcard { background: #ffe39a; border-radius: 4px; padding: 10px 12px; }
+.c .nextcard b { font-size: 13px; }
+
+/* ---------- D: Workbench ---------- */
+.d { position: absolute; inset: 20px 20px auto; height: 830px; max-height: calc(100% - 40px); background: var(--paper); border: 1px solid #2b1a08; border-radius: 6px; box-shadow: 0 12px 44px rgba(20, 8, 0, .55); display: grid; grid-template: auto minmax(0, 1fr) auto / 280px minmax(0, 1fr); overflow: hidden; }
+.d .top { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; background: var(--gold); border-bottom: 1px solid #7d510f; padding: 9px 12px; }
+.d .top .act { display: flex; align-items: center; gap: 12px; flex: 1 1 360px; min-width: 0; margin-left: 10px; }
+.d .top .act .hg-bar { flex: 1; min-width: 60px; }
+.d .top .act span { white-space: nowrap; font-weight: bold; }
+.d .rail { background: #ead6a4; border-right: 1px solid var(--line); overflow: auto; padding: 12px; display: grid; gap: 14px; align-content: start; }
+.d .rail h4 { font-size: 12px; margin-bottom: 2px; }
+.d .row { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; align-items: center; padding: 5px 0; }
+.d .row.wide { grid-template-columns: 1fr; }
+.d .row .hg-help { display: none; }
+.d .work { overflow: auto; padding: 12px; display: grid; gap: 12px; align-content: start; }
+.d .split { display: grid; grid-template-columns: 5fr 7fr; gap: 12px; align-items: start; }
+.d .hg-foot { grid-column: 1 / -1; border-top: 1px solid var(--line); padding: 6px 12px; }
+
+.min > :not(.top) { display: none !important; }
+.c.min { height: auto; min-height: 0; grid-template-rows: auto; }
+.d.min { height: auto; grid-template-rows: auto; }
+@media (max-width: 760px) {
+  .a .out, .d .split, .c.wide .body.two, .c.wide .body.set { grid-template-columns: minmax(0, 1fr); }
+  .d { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); inset: 10px 8px auto; }
+  .d .rail { max-height: 250px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .d .top .act { margin-left: 0; flex-wrap: wrap; }
+  .hg input, .hg select { font-size: 16px; }
+}
+</style>
+</head>
+<body>
+<div id="bar"></div>
+<div id="note"></div>
+<div id="game"></div>
+<script>
+'use strict';
+// ------------------------------------------------------------------ sample content (invented)
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = (n) => Number(n).toLocaleString('en-GB');
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const MINTS = [{ x: 439, y: 377, name: 'Mint North' }, { x: 446, y: 412, name: 'Mint South' }];
+const VILLAGES = Array.from({ length: 150 }, (_, i) => {
+  const m = MINTS[i % 2], a = rnd() * 6.283, r = 2 + 16 * Math.sqrt(rnd());
+  return { name: 'Village ' + String(i + 1).padStart(3, '0'), x: Math.round(m.x + r * Math.cos(a)), y: Math.round(m.y + r * Math.sin(a)), m, r };
+}).sort((p, q) => p.r - q.r);
+const at = (v) => v.name + ' (' + v.x + '|' + v.y + ')';
+
+const mintRows = (label) => [
+  { type: 'select', label: 'Mint village 1', options: [at(MINTS[0]), at(MINTS[1])], value: 0 },
+  { type: 'select', label: label, options: ['North villages', 'South villages', 'All'], value: 0 },
+  { type: 'select', label: 'Mint village 2', options: [at(MINTS[1]), at(MINTS[0])], value: 0 },
+  { type: 'select', label: label, options: ['South villages', 'North villages', 'All'], value: 0 },
+];
+const SCRIPTS = {
+  planner: {
+    name: 'Delivery Planner', version: '1.0.0', needs: 'Needs Premium with the Account Manager',
+    intro: 'Plans trading routes that bring resources from all your villages to your mints, then creates them one at a time.',
+    sections: [
+      { title: 'Villages', fields: mintRows('Sent to by group') },
+      { title: 'Resources', fields: [
+        { type: 'number', label: 'Resource packs per day', value: 300, unit: '%', help: 'As a share of warehouse capacity.' },
+        { type: 'radio', label: 'Each delivery', options: ['Equal amounts', 'Coin ratio'], value: 0 },
+        { type: 'number', label: 'Mine production bonus', value: 20, unit: '%' }] },
+      { title: 'Your day', fields: [
+        { type: 'number', label: 'Sleep', value: 8, unit: 'hours' },
+        { type: 'number', label: 'Pull by hand every', value: 30, unit: 'min', help: 'Villages without a route are pulled by hand while you are awake.' }] },
+      { title: 'Limits', fields: [{ type: 'number', label: 'Trading routes', value: 250, unit: 'max' }] },
+    ],
+    plan: 'Plan the routes', act: 'Create next route', one: 'route', many: 'routes', verb: 'created', total: 120,
+    stats: [['120', 'Routes'], ['28', 'Stops on the way'], ['30', 'Pulled by hand'], ['99%', 'Packs kept up with']],
+    cols: ['From', 'To', 'Each delivery', 'Fields'],
+    row: (i) => { const v = VILLAGES[i + 25]; return [at(v), v.m.name, '26,000 each', v.r.toFixed(1)]; },
+    next: (i) => { const v = VILLAGES[i + 25]; return [at(v) + ' to ' + v.m.name, '26,000 wood, 26,000 clay, 26,000 iron, repeating']; },
+  },
+  mint: {
+    name: 'Opti Mint', version: '1.0.0', needs: 'Needs Premium',
+    intro: 'Works out which villages should send resources to your mints now, so the most arrives before the flag booster ends.',
+    sections: [
+      { title: 'Villages', fields: mintRows('Villages in group') },
+      { title: 'When', fields: [
+        { type: 'radio', label: 'Plan for', options: ['Before the mint', 'During the mint'], value: 1 },
+        { type: 'datetime-local', label: 'Flag booster ends', value: '2026-12-27T18:30', help: 'In server time.' },
+        { type: 'number', label: 'You run this every', value: 30, unit: 'min' }] },
+      { title: 'Resources', fields: [
+        { type: 'number', label: 'Resource packs still to use', value: 150, unit: '%' },
+        { type: 'number', label: 'Fill villages on the way to', value: 80, unit: '%', help: 'They never go above this, counting what is on its way.' }] },
+    ],
+    plan: 'Plan this wave', act: 'Send next request', one: 'request', many: 'requests', verb: 'sent', total: 42,
+    stats: [['46.8M', 'Resources this wave'], ['42', 'Requests'], ['138', 'Villages sending'], ['19h 59m', 'Booster time left']],
+    cols: ['To', 'From', 'Resources', 'Longest trip'],
+    row: (i) => { const v = i < 2 ? MINTS[i] : VILLAGES[i]; return [at(v), (i < 2 ? 34 - i * 5 : 2 + (i * 7) % 6) + ' villages', fmt(i < 2 ? 6949000 - i * 2937000 : 843000 - i * 11000), (6 + (i * 5) % 13).toFixed(1) + ' fields']; },
+    next: (i) => { const r = SCRIPTS.mint.row(i); return [r[0], r[2] + ' resources from ' + r[1]]; },
+  },
+};
+const OPTIONS = {
+  A: { name: 'In the page', cls: 'a', note: 'Sits at the top of the page like one of the game\'s own screens, and uses the game\'s tables and buttons. Smallest amount of code and the most native look. Pushes the page down, and long lists need scrolling.' },
+  B: { name: 'Parchment window', cls: 'b', note: 'Your Fang God style, tidied up: a floating window with a gold title bar, settings and map on their own tabs, and one large button in the middle. Drag it by the title. It covers the middle of the page.' },
+  C: { name: 'Side panel', cls: 'c', note: 'Docked on the right with three steps: settings, check the plan, send. The one button you need is always at the bottom, and the game map stays visible. Narrow by default; the arrow button widens it.' },
+  D: { name: 'Workbench', cls: 'd', note: 'Large window with settings on the left and results on the right, everything visible at once. Best for changing settings and comparing plans. It covers the game and is the least comfortable on a small screen.' },
+};
+const STATES = { setup: 'Settings', plan: 'Plan ready', send: 'Sending', stopped: 'Stopped' };
+
+// ------------------------------------------------------------------ what is on show
+const ui = { opt: 'A', script: 'planner', state: 'plan', sent: 0, tab: 'main', step: 2, wide: false, min: false, vals: {} };
+const S = () => SCRIPTS[ui.script];
+function setState(s) {
+  ui.state = s;
+  ui.sent = s === 'send' || s === 'stopped' ? Math.round(S().total * 0.3) : 0;
+  ui.tab = s === 'setup' ? 'settings' : 'main';
+  ui.step = s === 'setup' ? 1 : s === 'plan' ? 2 : 3;
+}
+
+// ------------------------------------------------------------------ shared parts
+// The higamy logo (72 x 72 WebP), written into the code because scripts may not load files from other sites.
+// Full size: TW/Scripts/Assets/higamyLogo.webp
+const LOGO = 'data:image/webp;base64,UklGRnAFAABXRUJQVlA4IGQFAADwFwCdASpIAEgAPmEokEUkIqGXrAXYQAYEswBmviGG3klXhuqh44VO238y/nGdEB1QG83T7vnx9Ze2+Vbjo7ys1xXMhb+qvoL+ovYHPqQZCBrHLLHun+utXvmaCK6CZKUHKZ/jT8KkRTLJvO5VXRRnFuehRePyqiP55WrmTpztmeZkYuBcMsydaTl7MfOt4J1VFQWQZ4KGeiBlbzfb41eqERyb3O2k9KgZsZqtmh41DeSkrtehxgNaPWKZkNg1soVrz8qxHZIAAAD+/ZyS54SGCJ+UnyuSe8hw3CvxGZ/ELmidoVIT1QjnJQPqeph4r2qqx3+rQPlw+vpyTnPNFqu1aVtvv7+PpBLRCz4gKlhHr442RXaD1keCPcpzYopGivHVY2UbLXuVItO8o0JvfisqhevYxO5wrpgLwG6rgahCHxPWBl5r2cn+sbovUD1V2vfmJUvr8OqQv/VGVpxR9kAzNxr8+oCzRMOK319rqSP6vIyAnN+bxtqRV6Fe1TRym03xpoajV+K1NRkulwyzd7byYPvlc0wT/Tlhtwuzhgyb3zKRHGpv4TiDM0XcKr5O9Zy5HSuDGFQFhjh2mlgSO6CpdVevun+DGqLEZHrsN94pJhgJqLmH0LCRpvh9OhgA4Wnw9bs74yNM0I87D3QfrcWJLh83l1X3Zn3Vv5f+dFACet8Ar8CDV7o4Vqc6Kk26X3UCbZiCKgpsluMk+CNpZBPcqT/ucmcGh9NmsvGSVzayBb/CPXf8v8lmWQBaJsatFSWZ74exWvx3e/j6uEq71d+6y1psMakjAop6iTQJbJYlxn0wPQio5Z4AbVbq+zjN6QstYgWNPIBABSiJpehlGPqNOoBztgNoGOoK2Gpr0/Vq5BylnfkTTf7lu8o9qaWEKUqaoncQrbjfTwEJCHxqj9oi08E8yr7k0NIZKxPra21+ERxHmqloqpGnRCcEfEVxDJLd186D4F9Gng8JHL17HtL6sS3+O+GuBHjIqtOB9H4Z7oqFg16uZnLg95v/xD/2V2mu2/og+1+fl/OaTHD1/9LMiUmSahKJNc3Km3d7jj4rRvOVteX4/7MWK1z5yU0GLawST6/Jr/CYzHCYskxqGNl1m/jjGe2wU1w971AmUXygb2dDYcOliHwBQLGgfJrWfcn9C8Us7rxlCEJTgwS61mEfzZEzIdUS5x0+zn1Joif1FLpAO61gxBAvDYL3nxefm5In1tXbWU8my3qfZKnQTA8FwDi48fSMpO7Vhnz7pSvTJTOaFLzMXonxZbwo9GE0dgQRy6pGdomIfmmgdZR2m7FOvb773YfhojQrN4vgE8tsWnUP/ZBV7Gt7yo6tXUEWfEDiWGnXflbBwHwj/8cP36VU89HBWFEX7r413s1lJD31lVf1YdtE7uveCvPOe0cCyOXHp/+C49LufNcbv/t8C9aO4bjEqWjH1pqGLa+BE5yB62VufF82e9mofX7r78BjOLz2aci+fKRkV25H9aOcXSjZiTraKUvyT9GNtMzxlZ6DIeQKNcmG1SzmHrkHd9z7ZWugDLNb/Z3r6MNh5A8Z2rLRkpC1p+nsVnjEAPbT/jVFUAMBtidlz+9xEwoVGw42ZkHkkoxfNQatyzTat6RWRVMxObXm1ObJfedKLR6eHd4zaIEx7exixNwGSoWpjueMazQfG0sQsj3zCrE6+56UoZ3/pAPelGUc6j1mV/6l7ypFXBfmPVuopTc+i6LlEH8XJCFccM/sA8onslnq1DQmo1jUKOCRwvXpoP2vQLSCHhtH0xdEyzV18L61WQPS23PwITKmT+DDQ5oaEj8q13usKXsuQxi60Bl6Po0uzSv8YelGfwAAAAA=';
+const logo = '<img class="hg-logo" src="' + LOGO + '" width="36" height="36" alt="higamy">';
+const tool = (act, sign, label) => '<button type="button" class="hg-tool" data-act="' + act + '" title="' + label + '" aria-label="' + label + '">' + sign + '</button>';
+const tools = (extra) => '<span class="sp">' + (extra || '') + tool('help', '?', 'What this script does') + tool('min', ui.min ? '+' : '&minus;', ui.min ? 'Open' : 'Minimise') + tool('close', '&times;', 'Close') + '</span>';
+const title = () => logo + '<span class="hg-name">' + S().name + ' <span class="hg-ver">v' + S().version + '</span></span>';
+const valOf = (id, f) => (id in ui.vals ? ui.vals[id] : f.value);
+function control(f, id) {
+  const v = valOf(id, f);
+  if (f.type === 'select') return '<select id="' + id + '">' + f.options.map((o, i) => '<option value="' + i + '"' + (i === +v ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select>';
+  if (f.type === 'radio') return f.options.map((o, i) => '<label class="hg-choice"><input type="radio" name="' + id + '" value="' + i + '"' + (i === +v ? ' checked' : '') + '> ' + esc(o) + '</label>').join('');
+  return '<input type="' + f.type + '" id="' + id + '" value="' + esc(v) + '">' + (f.unit ? '<span class="hg-unit">' + f.unit + '</span>' : '');
+}
+const isWide = (f) => f.type === 'select' || f.type === 'datetime-local';
+const eachField = (fn) => S().sections.map((sec, i) => fn(sec, sec.fields.map((f, k) => [f, ui.script + i + '_' + k])));
+const label = (f, id) => (f.type === 'radio' ? '<span>' + f.label + '</span>' : '<label for="' + id + '">' + f.label + '</label>');
+const row = ([f, id]) => '<div class="row' + (isWide(f) ? ' wide' : '') + '">' + label(f, id) + '<div>' + control(f, id) + '</div>' + (f.help ? '<p class="hg-help">' + f.help + '</p>' : '') + '</div>';
+const stats = () => '<div class="hg-stats">' + S().stats.map(([v, l]) => '<div><b>' + v + '</b>' + l + '</div>').join('') + '</div>';
+const barHtml = () => '<div class="hg-bar" role="progressbar" aria-valuenow="' + ui.sent + '" aria-valuemax="' + S().total + '"><i style="width:' + (100 * ui.sent) / S().total + '%"></i></div>';
+const counted = () => ui.sent + ' of ' + S().total + ' ' + S().verb;
+const finished = () => ui.sent >= S().total;
+const mainBtn = (cls) => ui.state === 'setup'
+  ? '<button type="button" class="' + cls + '" data-act="plan" data-main>' + S().plan + '</button>'
+  : '<button type="button" class="' + cls + '" data-act="send" data-main' + (ui.state === 'stopped' || finished() ? ' disabled' : '') + '>' + (finished() ? 'All ' + S().many + ' ' + S().verb : S().act) + '</button>';
+const promise = () => 'One press, one ' + S().one + '. Nothing is sent by itself.';
+const stopBox = () => (ui.state !== 'stopped' ? '' : '<div class="hg-stop" role="alert"><b>Stopped at ' + S().one + ' ' + (ui.sent + 1) + '</b>The game answered with an error (HTTP 500). Nothing more will be sent. Refresh the page and run the script again.</div>');
+const empty = () => '<div class="hg-empty">' + S().intro + '<br><br>Check your settings, then press <b>' + S().plan + '</b>. That only reads from the game; it sends nothing.</div>';
+function list(height) {
+  const n = S().total, rows = [];
+  for (let i = 0; i < n; i++) {
+    const cls = i < ui.sent ? 'done' : i === ui.sent ? (ui.state === 'stopped' ? 'bad' : 'next') : '';
+    rows.push('<tr class="' + cls + '"><td class="n">' + (i + 1) + '</td>' + S().row(i).map((c, k) => '<td' + (k > 1 ? ' class="n"' : '') + '>' + esc(c) + '</td>').join('') + '</tr>');
+  }
+  return '<div class="hg-scroll" data-list style="height:' + height + 'px"><table class="hg-list"><thead><tr><th class="n">#</th>' + S().cols.map((c, k) => '<th' + (k > 1 ? ' class="n"' : '') + '>' + c + '</th>').join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>';
+}
+function map() {
+  const X = (x) => (x - 442.5) * 7.2 + 220, Y = (y) => (y - 357) * 7.2;
+  const lines = VILLAGES.map((v, i) => (i < 30 ? '' : '<line x1="' + X(v.x) + '" y1="' + Y(v.y) + '" x2="' + X(v.m.x) + '" y2="' + Y(v.m.y) + '" stroke="' + (i > 122 ? '#c9571f' : '#2a62a8') + '" stroke-opacity="' + (i > 122 ? 0.75 : 0.3) + '"/>')).join('');
+  const dots = VILLAGES.map((v, i) => '<circle cx="' + X(v.x) + '" cy="' + Y(v.y) + '" r="' + (i < 30 ? 3.4 : 3) + '" fill="' + (i < 30 ? '#fff8e6' : i > 122 ? '#c9571f' : '#2a62a8') + '"' + (i < 30 ? ' stroke="#7b6a5c" stroke-width="1.6"' : '') + '/>').join('');
+  const mints = MINTS.map((m) => '<rect x="' + (X(m.x) - 7) + '" y="' + (Y(m.y) - 7) + '" width="14" height="14" fill="#f0c800" stroke="#2f1d08" stroke-width="1.5"/><text x="' + (X(m.x) + 12) + '" y="' + (Y(m.y) - 8) + '" font-size="13" font-weight="bold" fill="#2f1d08" stroke="#fff8e6" stroke-width="3" paint-order="stroke">' + m.name + '</text>').join('');
+  return '<svg class="hg-map" viewBox="0 0 440 540" role="img" aria-label="Map of the planned sends">' + lines + dots + mints + '</svg><div class="hg-key"><span><i style="background:#f0c800;border-radius:0"></i>Mint</span><span><i style="background:#2a62a8"></i>Straight to the mint</span><span><i style="background:#c9571f"></i>Through another village</span><span><i style="border:2px solid #7b6a5c"></i>Nothing to send</span></div>';
+}
+const foot = () => '<div class="hg-foot"><span>Made by higamy</span><span>' + S().needs + '</span></div>';
+
+// ------------------------------------------------------------------ the four templates
+const TEMPLATES = {
+  A() {
+    const forms = eachField((sec, fs) => '<table class="vis form"><tr><th colspan="2">' + sec.title + '</th></tr>' + fs.map(([f, id]) => (isWide(f)
+      ? '<tr><td>' + label(f, id) + (f.help ? '<div class="hg-help">' + f.help + '</div>' : '') + '</td><td>' + control(f, id) + '</td></tr>'
+      : '<tr><td>' + label(f, id) + (f.help ? '<div class="hg-help">' + f.help + '</div>' : '') + '</td><td>' + control(f, id) + '</td></tr>')).join('') + '</table>').join('');
+    return '<div class="top">' + title() + tools() + '</div>' + stopBox() +
+      '<div class="cols">' + forms + '</div>' +
+      '<div class="act">' + mainBtn('btn') + (ui.state === 'setup' ? '<span class="hg-help">' + promise() + '</span>' : barHtml() + '<b>' + counted() + '</b><button type="button" class="btn" data-act="replan">Plan again</button>') + '</div>' +
+      (ui.state === 'setup' ? empty() : stats() + '<div class="out"><div>' + map() + '</div>' + list(400) + '</div>') + foot();
+  },
+  B() {
+    const tabs = '<div class="tabs" role="tablist">' + [['main', 'Plan and send'], ['map', 'Map'], ['settings', 'Settings']].map(([k, l]) => '<button type="button" role="tab" data-act="tab:' + k + '" aria-selected="' + (ui.tab === k) + '">' + l + '</button>').join('') + '</div>';
+    const settings = '<div class="sets">' + eachField((sec, fs) => '<fieldset><legend>' + sec.title + '</legend>' + fs.map(row).join('') + '</fieldset>').join('') + '</div><div><button type="button" class="hg-main" data-act="plan">' + S().plan + '</button></div>';
+    const nx = finished() ? null : S().next(ui.sent);
+    const main = ui.state === 'setup' ? empty() : stats() +
+      '<div class="go">' + mainBtn('hg-main') + (nx ? '<div><b>' + esc(nx[0]) + '</b><br>' + esc(nx[1]) + '</div>' : '') + barHtml() + '<span>' + counted() + '. ' + promise() + '</span></div>' +
+      '<fieldset><legend>All ' + S().many + '</legend>' + list(250) + '</fieldset>';
+    return '<div class="top" data-drag>' + title() + tools() + '</div>' + tabs + '<div class="in">' + stopBox() + (ui.tab === 'settings' ? settings : ui.tab === 'map' && ui.state !== 'setup' ? '<div class="mapbox">' + map() + '</div>' : main) + '</div>' + foot();
+  },
+  C() {
+    const ready = ui.state !== 'setup';
+    const steps = '<div class="steps">' + ['Settings', 'Check', 'Send'].map((l, i) => '<button type="button" data-act="step:' + (i + 1) + '"' + (ui.step === i + 1 ? ' aria-current="step"' : '') + (i && !ready ? ' disabled' : '') + '>' + (i + 1) + '. ' + l + '</button>').join('') + '</div>';
+    let body, footer;
+    if (ui.step === 1) {
+      body = '<div class="body set">' + eachField((sec, fs) => '<section><h4>' + sec.title + '</h4>' + fs.map(row).join('') + '</section>').join('') + '</div>';
+      footer = '<button type="button" class="hg-main" data-act="plan" data-main>' + S().plan + '</button><span class="hg-help">This only reads from the game. It sends nothing.</span>';
+    } else if (ui.step === 2) {
+      body = '<div class="body two"><div class="full">' + stats() + '</div><div>' + map() + '</div>' + list(ui.wide ? 480 : 230) + '</div>';
+      footer = '<button type="button" class="hg-main" data-act="step:3" data-main>Looks right, go to sending</button><span class="hg-help">Still nothing sent.</span>';
+    } else {
+      const nx = finished() ? null : S().next(ui.sent);
+      body = '<div class="body">' + stopBox() + (nx && ui.state !== 'stopped' ? '<div class="nextcard">Next<br><b>' + esc(nx[0]) + '</b><br>' + esc(nx[1]) + '</div>' : '') + list(470) + '</div>';
+      footer = '<div class="line"><b>' + counted() + '</b><span class="hg-help">' + promise() + '</span></div>' + barHtml() + mainBtn('hg-main');
+    }
+    return '<div class="top">' + title() + tools(tool('wide', ui.wide ? '&rsaquo;' : '&lsaquo;', ui.wide ? 'Make narrower' : 'Make wider')) + '</div>' + steps + body + '<div class="foot">' + footer + foot() + '</div>';
+  },
+  D() {
+    const act = ui.state === 'setup' ? '<div class="act">' + mainBtn('hg-main') + '<span style="font-weight:normal">' + promise() + '</span></div>' : '<div class="act">' + mainBtn('hg-main') + barHtml() + '<span>' + counted() + '</span></div>';
+    const rail = '<div class="rail">' + eachField((sec, fs) => '<section><h4>' + sec.title + '</h4>' + fs.map(row).join('') + '</section>').join('') + (ui.state === 'setup' ? '' : '<button type="button" class="hg-second" data-act="replan">Plan again</button>') + '</div>';
+    return '<div class="top">' + title() + act + tools() + '</div>' + rail + '<div class="work">' + stopBox() + (ui.state === 'setup' ? empty() : stats() + '<div class="split"><div>' + map() + '</div>' + list(560) + '</div>') + '</div>' + foot();
+  },
+};
+
+// ------------------------------------------------------------------ the page around them
+function gameMap() {
+  let g = 11; const r = () => (g = (g * 16807) % 2147483647) / 2147483647;
+  const trees = Array.from({ length: 90 }, () => '<path d="M' + (r() * 700).toFixed(0) + ' ' + (r() * 520).toFixed(0) + 'l7 14h-14z" fill="#3f6a2a"/>').join('');
+  const vills = Array.from({ length: 70 }, () => '<rect x="' + (r() * 690).toFixed(0) + '" y="' + (r() * 510).toFixed(0) + '" width="13" height="10" fill="' + (r() > 0.4 ? '#f0c800' : '#a8753a') + '" stroke="#3b2208"/>').join('');
+  return '<div class="g-map"><svg viewBox="0 0 700 520" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="700" height="520" fill="#5f8a3c"/>' + trees + vills + '</svg></div>';
+}
+function render(focusMain) {
+  const press = (on) => ' aria-pressed="' + on + '"';
+  document.getElementById('bar').innerHTML =
+    '<div class="grp"><span>Template</span>' + Object.keys(OPTIONS).map((k) => '<button data-bar="opt:' + k + '"' + press(ui.opt === k) + '>' + k + '. ' + OPTIONS[k].name + '</button>').join('') + '</div>' +
+    '<div class="grp"><span>Script</span>' + Object.keys(SCRIPTS).map((k) => '<button data-bar="script:' + k + '"' + press(ui.script === k) + '>' + SCRIPTS[k].name + '</button>').join('') + '</div>' +
+    '<div class="grp"><span>Show</span>' + Object.keys(STATES).map((k) => '<button data-bar="state:' + k + '"' + press(ui.state === k) + '>' + STATES[k] + '</button>').join('') + '</div>';
+  document.getElementById('note').innerHTML = '<b>' + ui.opt + '. ' + OPTIONS[ui.opt].name + '.</b> ' + OPTIONS[ui.opt].note + ' <span style="opacity:.75">Sample data; the buttons work but nothing is sent.</span>';
+  const cls = 'hg ' + OPTIONS[ui.opt].cls + (ui.min ? ' min' : '') + (ui.wide ? ' wide' : '');
+  const box = ui.closed ? '<p style="padding:8px"><button class="btn" data-act="open">Run the script again</button></p>' : '<div class="' + cls + '" id="script">' + TEMPLATES[ui.opt]() + '</div>';
+  const inPage = ui.opt === 'A';
+  document.getElementById('game').innerHTML =
+    '<div class="g-top"><span>Overview</span><span>Map</span><span>Reports</span><span>Messages</span><span>Ranking</span><span>Tribe</span></div>' +
+    '<div class="g-main">' + (inPage || ui.closed ? box : '') + '<h2>Continent 34</h2>' + gameMap() + '<p class="g-text">This is only a stand-in for a game page, to show how each template sits on it.</p></div>' +
+    (inPage || ui.closed ? '' : box);
+  document.documentElement.style.setProperty('--used', document.getElementById('bar').offsetHeight + document.getElementById('note').offsetHeight + 'px');
+  const scroller = document.querySelector('[data-list]'), row = scroller && scroller.querySelector('.next, .bad');
+  if (row) scroller.scrollTop = row.offsetTop - 60;
+  if (focusMain) { const b = document.querySelector('[data-main]'); if (b) b.focus({ preventScroll: true }); }
+  history.replaceState(null, '', '#' + [ui.opt, ui.script, ui.state].join('-'));
+}
+document.getElementById('bar').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-bar]'); if (!b) return;
+  const [k, v] = b.dataset.bar.split(':');
+  if (k === 'state') setState(v); else ui[k] = v;
+  if (k === 'script') setState(ui.state);
+  ui.min = false; ui.closed = false; render();
+});
+document.getElementById('game').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
+  const [act, arg] = b.dataset.act.split(':');
+  if (act === 'plan') setState('plan');
+  else if (act === 'replan') setState('plan');
+  else if (act === 'send') { if (ui.state === 'plan') ui.state = 'send'; ui.sent = Math.min(S().total, ui.sent + 1); }
+  else if (act === 'tab') ui.tab = arg;
+  else if (act === 'step') { ui.step = +arg; if (ui.step === 3 && ui.state === 'plan') ui.state = 'send'; }
+  else if (act === 'wide') ui.wide = !ui.wide;
+  else if (act === 'min') ui.min = !ui.min;
+  else if (act === 'close') ui.closed = true;
+  else if (act === 'open') { ui.closed = false; ui.min = false; }
+  else if (act === 'help') { alert(S().name + '\n\n' + S().intro + '\n\n' + S().needs + '.'); return; }
+  render(['plan', 'replan', 'send', 'step'].includes(act));
+});
+document.getElementById('game').addEventListener('input', (e) => { const id = e.target.type === 'radio' ? e.target.name : e.target.id; if (id) ui.vals[id] = e.target.value; });
+// option B can be dragged by its title bar
+document.getElementById('game').addEventListener('pointerdown', (e) => {
+  if (!e.target.closest('[data-drag]') || e.target.closest('button')) return;
+  const w = document.getElementById('script'), r = w.getBoundingClientRect(), g = document.getElementById('game').getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  const move = (m) => { w.style.transform = 'none'; w.style.left = Math.max(0, Math.min(g.width - r.width, m.clientX - g.left - dx)) + 'px'; w.style.top = Math.max(0, m.clientY - g.top - dy) + 'px'; };
+  const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+});
+const [o, s, st] = location.hash.slice(1).split('-');
+if (OPTIONS[o]) ui.opt = o;
+if (SCRIPTS[s]) ui.script = s;
+setState(STATES[st] ? st : 'plan');
+render();
+</script>
+</body>
+</html>
