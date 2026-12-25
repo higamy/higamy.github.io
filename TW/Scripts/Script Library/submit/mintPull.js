@@ -7,8 +7,9 @@
  * Needs: Premium Account
  *
  * Pulls resources from your villages for minting coins, in two situations:
+ *   Minting now: pulls resources from every village to your mint villages, straight or also through intermediate villages.
  *   Pre-mint:    moves resources from far away into the villages nearest your mints, up to a warehouse limit you set.
- *   Minting now: pulls resources from every village straight to your mint villages.
+ * Every send is in coin ratio.
  *
  * Running the script reads your villages and groups. After that, one press of the send button is one "request resources"
  * at the market. Nothing is sent by itself. The Help tab in the script explains how to use it.
@@ -828,36 +829,57 @@
      * mints:    [{ id, name, x, y }]
      * returns:  { sends: [{ from, to, wood, clay, iron, total, merchants, hop (fields), saved (fields nearer), arriveMin, backMin }],
      *             villages (with dm = fields to the mint, sent and got, and why = the reason if a village sends nothing), stats }
+     * Every send is in coin ratio.
      */
     const COIN_COST = [28000, 30000, 25000];        // wood, clay, iron for one coin; only the proportion between them matters
     const RES = [0, 1, 2];
     const total3 = (a) => a[0] + a[1] + a[2];
     const fieldsBetween = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    // Every send is in coin ratio and fills whole merchants, so the planners count in merchants: `k` merchants carry this
+    const coinLoad = (k) => {
+        const all = total3(COIN_COST), wood = Math.floor((k * 1000 * COIN_COST[0]) / all), clay = Math.floor((k * 1000 * COIN_COST[1]) / all);
+        return [wood, clay, k * 1000 - wood - clay];
+    };
+    // ... and this many merchants can be filled in coin ratio from these amounts (or fit into this much room)
+    function loadsIn(amounts) {
+        let k = Math.max(0, Math.floor((Math.min(...RES.map((r) => amounts[r] / COIN_COST[r])) * total3(COIN_COST)) / 1000));
+        while (k > 0 && coinLoad(k).some((x, r) => x > amounts[r])) k--;
+        return k;
+    }
 
     // The start of every plan: distances, what each village can give away, and its merchants
     function planVillages(villages, mints, keepPct) {
-        return villages.map((v, idx) => Object.assign({}, v, {
+        const V = villages.map((v, idx) => Object.assign({}, v, {
             idx,
             dm: v.isMint ? 0 : fieldsBetween(v, mints[v.mint]),
             incoming: v.incoming || [0, 0, 0],
             prodBy: v.prodBy || [0, 0, 0],
             avail: RES.map((r) => (v.isMint ? 0 : Math.max(0, v.stock[r] - Math.ceil((keepPct / 100) * v.cap)))),
-            merLeft: v.isMint ? 0 : v.home,
+            merLeft: v.isMint ? 0 : v.home,             // merchants at home that have nothing to do yet
             sent: [0, 0, 0], got: [0, 0, 0], role: '',
         }));
+        V.forEach((v) => { v.avail0 = v.avail.slice(); });
+        return V;
     }
+    // Room for more in a village that may be filled to `target` %: counts what it holds, what is on its way and `hours` of mine output
+    const roomIn = (v, target, hours) =>
+        RES.map((r) => Math.max(0, Math.floor((target / 100) * v.cap - v.stock[r] - v.incoming[r] - v.got[r] - v.prodBy[r] * hours)));
     // Why a village cannot send anything at all, whatever the plan (null if it can)
     function cannotSend(v, keepPct) {
         if (!(v.merchants > 0)) return 'it has no merchants.';
         if (!(v.home > 0)) return v.merchants === 1 ? 'its merchant is out.' : 'all its ' + v.merchants + ' merchants are out.';
-        if (total3(v.avail) >= 1) return null;
-        return total3(v.stock) >= 1 && keepPct > 0 ? 'it holds no more than the ' + keepPct + '% it keeps.' : 'it holds no resources.';
+        if (total3(v.stock) < 1) return 'it holds no resources.';
+        if (loadsIn(v.avail0) > 0) return null;
+        if (keepPct > 0 && loadsIn(v.stock) > 0) return 'it holds hardly more than the ' + keepPct + '% it keeps.';
+        const short = ['wood', 'clay', 'iron'].filter((name, r) => v.avail0[r] < coinLoad(1)[r]);
+        return short.length > 2 ? 'what it can spare is less than one merchant carries.'
+            : 'it has too little ' + short.join(' and ') + ' to send anything in coin ratio.';
     }
     // The end of every plan: the list of sends, biggest first, and what it adds up to
     function finishPlan(V, sends, minutesPerField, extra) {
         V.forEach((v) => { v.role = total3(v.sent) > 0 ? (total3(v.got) > 0 ? 'both' : 'sender') : total3(v.got) > 0 ? 'receiver' : ''; });
         const list = [...sends.values()].map((e) => ({
-            from: e.from, to: e.to, wood: e.res[0], clay: e.res[1], iron: e.res[2], total: total3(e.res), merchants: Math.ceil(total3(e.res) / 1000),
+            from: e.from, to: e.to, wood: e.res[0], clay: e.res[1], iron: e.res[2], total: total3(e.res), merchants: total3(e.res) / 1000,
             hop: e.hop, saved: e.from.dm - e.to.dm, arriveMin: Math.round(e.hop * minutesPerField), backMin: Math.round(2 * e.hop * minutesPerField),
         })).sort((a, b) => b.total - a.total);
         // average distance to the mint of everything the villages hold, before and after
@@ -879,12 +901,13 @@
         };
     }
     function sendRecorder(sends) {
-        return (s, t, x) => {
+        return (s, t, k) => {
+            const x = coinLoad(k);
             const key = s.idx + '>' + t.idx;
             if (!sends.has(key)) sends.set(key, { from: s, to: t, res: [0, 0, 0], hop: fieldsBetween(s, t) });
             const e = sends.get(key);
             RES.forEach((r) => { e.res[r] += x[r]; s.avail[r] -= x[r]; s.sent[r] += x[r]; t.got[r] += x[r]; });
-            s.merLeft -= Math.ceil(total3(x) / 1000);
+            s.merLeft -= k;
         };
     }
 
@@ -905,164 +928,171 @@
      */
     function planPreMint(villages, mints, opt) {
         const o = Object.assign({ target: 80, keep: 0, minSave: 4, hours: 0, mpf: 3 }, opt || {});
-        const V = planVillages(villages, mints, o.keep), sends = new Map(), record = sendRecorder(sends);
-        for (const v of V) {
-            v.room = RES.map((r) => Math.max(0, Math.floor((o.target / 100) * v.cap - v.stock[r] - v.incoming[r] - v.prodBy[r] * o.hours)));
-            v.roomBefore = v.room.slice();
-        }
-        const send = (s, t, x) => { record(s, t, x); RES.forEach((r) => { t.room[r] -= x[r]; }); };
-        // A few rounds, because rounding to whole merchants can leave a little unused in the first one
-        for (let round = 0; round < 4; round++) {
-            let moved = 0;
-            for (let k = 0; k < mints.length; k++) {
-                const group = V.filter((v) => v.mint === k);
-                // Each sender's merchants, shared between the resources in proportion to what it has of each. Only resources
-                // that some village nearer the mint has room for, else merchants would be set aside for nothing.
-                const canSend = new Map();
-                for (const v of group) {
-                    const fits = RES.map((r) => (v.avail[r] >= 1 && group.some((t) => v.dm - t.dm >= o.minSave && t.room[r] >= 1) ? v.avail[r] : 0));
-                    const has = total3(fits), most = Math.min(v.merLeft * 1000, has);
-                    if (most > 0) canSend.set(v, fits.map((a) => (most * a) / has));
-                }
-                // 1. How much each village gives or takes: per resource, the furthest senders against the nearest room
-                const give = new Map(), take = new Map();
-                const add = (m, v, r, q) => { if (!m.has(v)) m.set(v, [0, 0, 0]); m.get(v)[r] += q; };
-                for (const r of RES) {
-                    const senders = [...canSend.keys()].filter((v) => canSend.get(v)[r] >= 1).sort((a, b) => b.dm - a.dm);
-                    const receivers = group.filter((v) => v.room[r] >= 1).sort((a, b) => a.dm - b.dm);
-                    let i = 0, j = 0, left = -1, room = -1;
-                    while (i < senders.length && j < receivers.length) {
-                        const s = senders[i], t = receivers[j];
-                        if (s === t || s.dm - t.dm < o.minSave) break;
-                        if (left < 0) left = canSend.get(s)[r];
-                        if (room < 0) room = t.room[r];
-                        const q = Math.min(left, room);
-                        add(give, s, r, q); add(take, t, r, q);
-                        left -= q; room -= q;
-                        if (left <= 1e-6) { i++; left = -1; }
-                        if (room <= 1e-6) { j++; room = -1; }
-                    }
-                }
-                // 2. Who sends to whom: the senders with the fewest possible receivers first (nearest the mint), each to
-                //    the receivers nearest to it
-                for (const s of [...give.keys()].sort((a, b) => a.dm - b.dm)) {
-                    const g = give.get(s);
-                    const options = [...take.keys()].filter((t) => s.dm - t.dm >= o.minSave &&
-                        RES.some((r) => g[r] >= 1 && take.get(t)[r] >= 1)).sort((a, b) => fieldsBetween(s, a) - fieldsBetween(s, b));
-                    for (const t of options) {
-                        const wants = take.get(t);
-                        let x = RES.map((r) => Math.floor(Math.min(g[r], wants[r], s.avail[r], t.room[r])));
-                        const fits = total3(x), carry = s.merLeft * 1000;
-                        const everything = Math.ceil(total3(g)) <= fits && fits <= carry;
-                        // whole merchants, except for the very last bit this sender gives
-                        const q = everything ? fits : Math.floor(Math.min(fits, carry) / 1000) * 1000;
-                        if (q <= 0) continue;
-                        if (q < fits) x = scaleDown(x, q);
-                        if (q < 1000 && q < total3(s.avail)) continue;                  // not worth a merchant
-                        send(s, t, x);
-                        RES.forEach((r) => { g[r] = Math.max(0, g[r] - x[r]); wants[r] = Math.max(0, wants[r] - x[r]); });
-                        moved += q;
-                        if (s.merLeft <= 0 || total3(g) < 1) break;
-                    }
-                }
+        const V = planVillages(villages, mints, o.keep), sends = new Map(), send = sendRecorder(sends);
+        // How much each village can give and take, in merchants. Done again after a wave is planned, because sharing a load
+        // between two receivers is rounded, and that can leave one merchant over.
+        const measure = () => {
+            for (const v of V) {
+                v.gives = Math.min(v.merLeft, loadsIn(v.avail));
+                v.takes = loadsIn(roomIn(v, o.target, o.hours));
             }
-            if (!moved) break;
-        }
-        // 3. Merchants that are left over. Sharing a village's load between resources and receivers can leave parts too small
-        //    for a merchant, above all when few merchants are at home. So fill them with whatever fits,
-        //    in villages that receive something already if possible: that takes no extra request.
-        for (const s of V.filter((v) => v.merLeft > 0 && total3(v.avail) >= 1000).sort((a, b) => b.dm - a.dm)) {
-            for (const t of V.filter((v) => v.mint === s.mint && s.dm - v.dm >= o.minSave &&
-                total3(v.room) >= 1000).sort((a, b) => (total3(b.got) > 0) - (total3(a.got) > 0) || a.dm - b.dm)) {
-                const fits = RES.map((r) => Math.min(s.avail[r], t.room[r]));
-                const q = Math.floor(Math.min(total3(fits), s.merLeft * 1000) / 1000) * 1000;
-                if (q > 0) send(s, t, q < total3(fits) ? scaleDown(fits, q) : fits);
-                if (s.merLeft <= 0) break;
-            }
+        };
+        measure();
+        V.forEach((v) => { v.hadRoom = v.takes > 0; });
+        for (let k = 0; k < mints.length; k++) {
+            const group = V.filter((v) => v.mint === k);
+            while (pairUp(group, o, send)) measure();
         }
         for (const v of V) {
             if (v.isMint || total3(v.sent) > 0) continue;
             const nearer = V.filter((t) => t.mint === v.mint && v.dm - t.dm >= o.minSave);
-            const hadRoom = nearer.some((t) => total3(RES.map((r) => Math.min(v.avail[r], t.roomBefore[r]))) >= 1000);
             v.why = cannotSend(v, o.keep) ||
-                (total3(v.avail) < 1000 ? 'what it can spare is less than one merchant carries.'
-                    : !nearer.length ? 'it is only ' + v.dm.toFixed(1) + ' fields from its mint, and a send must bring resources at least ' + o.minSave +
-                        ' fields nearer.'
-                    : !hadRoom ? 'the villages nearer the mint are already filled up to ' + o.target +
-                        '%, counting what is on its way and what their mines add.'
+                (!nearer.length ? 'it is only ' + v.dm.toFixed(1) + ' fields from its mint, and a send must bring resources at least ' + o.minSave +
+                    ' fields nearer.'
+                    : !nearer.some((t) => t.hadRoom) ? 'the villages nearer the mint have no room for a load in coin ratio: they are filled up to ' +
+                        o.target + '%, counting what is on its way and what their mines add.'
                     : 'other villages fill the room nearer the mint in this wave. The furthest ones go first.');
         }
         return finishPlan(V, sends, o.mpf);
     }
-    // The three amounts scaled down to `want` in all, in the same proportion and in whole numbers
-    function scaleDown(x, want) {
-        const all = total3(x), y = RES.map((r) => Math.floor((want * x[r]) / all));
-        for (let r = 0, left = want - total3(y); left > 0; r = (r + 1) % 3) if (y[r] < x[r]) { y[r]++; left--; }
-        return y;
+    // Plans sends between the villages of one mint. Returns if there were any.
+    function pairUp(group, o, send) {
+        // 1. How much each village gives or takes: the furthest senders against the nearest room
+        const senders = group.filter((v) => v.gives > 0).sort((a, b) => b.dm - a.dm);
+        const receivers = group.filter((v) => v.takes > 0).sort((a, b) => a.dm - b.dm);
+        const give = new Map(), take = new Map(), add = (m, v, q) => m.set(v, (m.get(v) || 0) + q);
+        for (let i = 0, j = 0; i < senders.length && j < receivers.length;) {
+            const s = senders[i], t = receivers[j];
+            if (s === t || s.dm - t.dm < o.minSave) break;
+            const q = Math.min(s.gives - (give.get(s) || 0), t.takes - (take.get(t) || 0));
+            add(give, s, q); add(take, t, q);
+            if (give.get(s) >= s.gives) i++;
+            if (take.get(t) >= t.takes) j++;
+        }
+        // 2. Who sends to whom: the senders with the fewest possible receivers first (nearest the mint), each to
+        //    the receivers nearest to it
+        let any = false;
+        for (const s of [...give.keys()].sort((a, b) => a.dm - b.dm)) {
+            const options = [...take.keys()].filter((t) => take.get(t) > 0 && s.dm - t.dm >= o.minSave)
+                .sort((a, b) => fieldsBetween(s, a) - fieldsBetween(s, b));
+            for (const t of options) {
+                const q = Math.min(give.get(s), take.get(t), loadsIn(s.avail), loadsIn(roomIn(t, o.target, o.hours)));
+                if (q <= 0) continue;
+                send(s, t, q);
+                any = true;
+                add(give, s, -q); add(take, t, -q);
+                if (give.get(s) <= 0) break;
+            }
+        }
+        return any;
     }
 
     /*
-     * MINTING NOW: every village sends straight to its mint village, and nowhere else, what its merchants at home can
-     * carry, if it arrives before the flag booster ends.
+     * MINTING NOW: every village sends what its merchants at home can carry to its mint village, if it arrives before the
+     * flag booster ends. The mint turns what arrives into coins, so there is no limit for the mint villages.
+     * With `relay`, villages whose own merchants cannot keep up may first send to a village on the way (see planRelays).
      *
      * opt: minutesLeft - minutes until the flag booster ends (Infinity if there is no end)
      *      keep        - % of its warehouse a sending village keeps
      *      mpf         - merchant minutes per field
-     *
-     * Coins need wood, clay and iron in a fixed proportion, and whatever a mint has too much of piles up until its
-     * warehouse is full and the rest is lost. So the plan follows the deliveries in the order they arrive: a village that
-     * cannot carry everything loads what the mint will be shortest of at that moment, and no village sends more of a
-     * resource than the mint can turn into coins or store when it gets there. What is held back stays for a later run.
+     *      relay       - also send to intermediate villages
+     *      every       - (relay) minutes between two runs of the script
+     *      target      - (relay) % of its warehouse an intermediate village may be filled to
      */
     function planMintNow(villages, mints, opt) {
-        const o = Object.assign({ minutesLeft: Infinity, keep: 0, mpf: 3 }, opt || {});
-        const V = planVillages(villages, mints, o.keep), sends = new Map(), record = sendRecorder(sends);
-        let tooLate = 0, heldBack = 0;
+        const o = Object.assign({ minutesLeft: Infinity, keep: 0, mpf: 3, relay: false, every: 30, target: 80 }, opt || {});
+        const V = planVillages(villages, mints, o.keep), sends = new Map(), send = sendRecorder(sends);
+        let tooLate = 0;
         for (let k = 0; k < mints.length; k++) {
-            const mint = V.find((v) => v.isMint && v.mint === k);
+            const mint = V.find((v) => v.isMint && v.mint === k), group = V.filter((v) => v.mint === k && !v.isMint);
             if (!mint) continue;
-            // What the mint has left over once it has made coins from what it holds and what is already on its way
-            let store = afterCoins(RES.map((r) => mint.stock[r] + mint.incoming[r])).map((a) => Math.min(a, mint.cap));
-            for (const s of V.filter((v) => v.mint === k && !v.isMint && total3(v.avail) > 0).sort((a, b) => a.dm - b.dm)) {
-                if (s.dm * o.mpf > o.minutesLeft) { tooLate += total3(s.avail); continue; }
-                if (s.merLeft <= 0) continue;
-                const has = total3(s.avail), carry = s.merLeft * 1000;
-                let x = has <= carry ? s.avail.slice() : evenOut(store, s.avail, carry);
-                const left = afterCoins(RES.map((r) => store[r] + x[r]));
-                RES.forEach((r) => { const over = Math.min(x[r], Math.max(0, Math.ceil(left[r] - mint.cap * 0.95))); x[r] -= over; heldBack += over; });
-                // whole merchants, except when it is everything the village has
-                const q = total3(x), want = q >= has ? q : Math.floor(q / 1000) * 1000;
-                if (want <= 0) continue;
-                if (want < q) x = scaleDown(x, want);
-                store = afterCoins(RES.map((r) => store[r] + x[r]));
-                record(s, mint, x);
+            if (o.relay) planRelays(group, o).forEach((e) => send(e.s, e.t, e.q));
+            for (const s of group) {                                // everything else goes straight to the mint
+                const has = loadsIn(s.avail), q = Math.min(has, s.merLeft);
+                if (s.dm * o.mpf > o.minutesLeft) tooLate += has * 1000;
+                else if (q > 0) send(s, mint, q);
             }
         }
         for (const v of V) {
             if (v.isMint || total3(v.sent) > 0) continue;
-            v.why = cannotSend(v, o.keep) ||
-                (v.dm * o.mpf > o.minutesLeft ? 'its merchants need ' + Math.ceil(v.dm * o.mpf) + ' minutes to the mint, and the flag booster ends in ' +
-                    Math.floor(o.minutesLeft) + '.'
-                    : 'the mint has no room for what it holds, and is short of something else to make coins with it.');
+            v.why = cannotSend(v, o.keep) || 'its merchants need ' + Math.ceil(v.dm * o.mpf) + ' minutes to the mint, and the flag booster ends in ' +
+                Math.floor(o.minutesLeft) + '.';
         }
-        return finishPlan(V, sends, o.mpf, { tooLate, heldBack });
+        const through = [...sends.values()].filter((e) => !e.to.isMint);
+        return finishPlan(V, sends, o.mpf, { tooLate, relays: new Set(through.map((e) => e.to)).size,
+            relayed: through.reduce((a, e) => a + total3(e.res), 0) });
     }
-    // What is left of three amounts after making as many coins from them as possible
-    function afterCoins(a) {
-        const coins = Math.min(...RES.map((r) => a[r] / COIN_COST[r]));
-        return RES.map((r) => a[r] - coins * COIN_COST[r]);
-    }
-    // `load` resources out of `avail` that bring the totals, on top of `store`, as close to the coin proportion as possible
-    function evenOut(store, avail, load) {
-        const at = (level) => RES.map((r) => Math.max(0, Math.min(avail[r], level * COIN_COST[r] - store[r])));
-        let low = 0, high = Math.max(...RES.map((r) => (store[r] + avail[r]) / COIN_COST[r]));
-        for (let i = 0; i < 40; i++) { const mid = (low + high) / 2; if (total3(at(mid)) < load) low = mid; else high = mid; }
-        const x = at(high).map(Math.floor);
-        for (let r = 0, left = load - total3(x), tries = 0; left !== 0 && tries < 9; r = (r + 1) % 3, tries++) {
-            const more = Math.max(-x[r], Math.min(left, avail[r] - x[r]));
-            x[r] += more; left -= more;
+
+    /*
+     * Which villages send to an intermediate village in this run, and how much: [{ s, t, q (merchants) }].
+     *
+     * Merchants that come back wait until the player runs the script again. So a trip costs a whole number of runs: at 3
+     * minutes per field and a run every 60 minutes, a village 12 fields away is back after 72 minutes and can send again
+     * after 120. To a village 6 fields nearer it could send every 60 minutes, twice as much. That is worth doing if the village
+     * itself has more than its merchants can bring to the mint, and the intermediate one has merchants to spare. How often the
+     * script is run decides both, and if that is seldom enough, there is nothing to gain and nobody sends to a village in between.
+     *
+     * An intermediate village is never filled above `target`, counting what it holds, everything on its way, and what its mines
+     * make until the last of it is there. What it will send away is not counted, so nothing overflows if the script is run late.
+     */
+    const RELAY = {
+        ahead: 150,         // minutes to plan ahead, or 3 times the way to the mint of a far village if that is longer
+        minSave: 2,         // an intermediate village is at least this many fields nearer the mint
+        detour: 1.15,       // and the way through it at most this much longer than the straight one
+        spare: 0.5,         // count on half of its spare merchants, because resources the player adds later need some too
+        worthIt: 0.8,       // it must get at least this part of what its merchants carry, or it is not worth a request
+    };
+    function planRelays(group, o) {
+        const runsFor = (minutes) => Math.max(1, Math.ceil((2 * minutes) / o.every - 1e-9)) * o.every;      // out, back, and wait for the next run
+        const ways = group.map((v) => v.dm * o.mpf).sort((a, b) => a - b);
+        const until = Math.min(o.minutesLeft, Math.max(RELAY.ahead, 3 * (ways[Math.floor(0.9 * ways.length)] || 0)));
+        const info = new Map(group.map((v) => {
+            const oneWay = v.dm * o.mpf, time = until - oneWay, cost = runsFor(oneWay);     // cost: minutes one merchant needs for one trip
+            const now = loadsIn(v.avail), perHour = loadsIn(v.prodBy.map((a) => a * 1000)) / 1000;
+            const later = loadsIn(v.incoming) + (perHour * Math.max(0, time)) / 60;
+            const can = time < 0 ? 0 : v.home + Math.floor(time / cost) * v.merchants;      // loads its merchants can bring to the mint in time
+            // From the next run on, when the first resources sent to it are there: what its merchants can take, less its own
+            const trips = time < o.every ? 0 : Math.floor((time - o.every) / cost) + 1;
+            const spare = Math.max(0, trips * v.merchants - Math.max(0, now - v.home) - later) * RELAY.spare;
+            return [v, { oneWay, cost, can, load: now + later, spare }];
+        }));
+        const pairs = [], lastArrival = new Map();
+        for (const s of group) {
+            const a = info.get(s);
+            for (const t of group) {
+                const b = info.get(t), hop = fieldsBetween(s, t), cost = runsFor(hop * o.mpf);
+                if (t === s || s.dm - t.dm < RELAY.minSave || hop + t.dm > RELAY.detour * s.dm) continue;
+                lastArrival.set(t, Math.max(hop * o.mpf, lastArrival.get(t) || 0));
+                if (a.load <= a.can || s.merLeft < 1 || b.spare < 1 || hop * o.mpf + o.every + b.oneWay > until) continue;
+                if (a.can > 0 && cost >= a.cost) continue;          // no faster than going to the mint
+                // the merchant time it saves here, for the merchant time it takes there
+                pairs.push({ s, t, cost, way: hop + t.dm, score: (a.can > 0 ? 1 - cost / a.cost : 1) / b.cost });
+            }
         }
-        return x;
+        pairs.sort((a, b) => b.score - a.score || a.way - b.way);
+        const leaveOut = new Set();
+        for (;;) {
+            const state = new Map(group.map((v) => [v, { need: null, merchants: v.merLeft, spare: info.get(v).spare, avail: v.avail.slice(),
+                room: roomIn(v, o.target, (lastArrival.get(v) || 0) / 60), got: 0 }]));
+            const list = [];
+            for (const { s, t, cost } of pairs) {
+                if (leaveOut.has(t)) continue;
+                const a = info.get(s), from = state.get(s), to = state.get(t);
+                // As much as has to go to intermediate villages, so that the merchants can take the rest to the mint in time
+                if (from.need == null) from.need = a.can > 0 ? (a.cost * (a.load - a.can)) / (a.cost - cost) : a.load;
+                const q = Math.floor(Math.min(from.need, from.merchants, to.spare, loadsIn(from.avail), loadsIn(to.room)));
+                if (q < 1) continue;
+                const x = coinLoad(q);
+                RES.forEach((r) => { from.avail[r] -= x[r]; to.room[r] -= x[r]; });
+                from.need -= q; from.merchants -= q; to.spare -= q; to.got += q;
+                list.push({ s, t, q });
+            }
+            // Villages that would get too little are left out, the smallest half first, and the others are planned again
+            const few = group.filter((t) => state.get(t).got > 0 && state.get(t).got < RELAY.worthIt * t.merchants)
+                .sort((a, b) => state.get(a).got - state.get(b).got);
+            if (!few.length) return list;
+            few.slice(0, Math.ceil(few.length / 2)).forEach((t) => leaveOut.add(t));
+        }
     }
     // ==================================================================== drawing the plan on the game's own map
     // Only on the map screen. Whenever the game draws a piece of the map, a see-through canvas is laid on it and the plan
@@ -1173,22 +1203,26 @@
     const HELP = [
         ['What it does',
             '<p>Minting coins is limited by how fast your merchants bring resources to the village where you mint. Mint Pull works out which villages should send what, and sends it with one press per receiving village.</p>' +
-            '<ul><li><b>Pre-mint</b>: before you start, it moves resources from the villages far from your mint into the villages closest to it, and into the mint village itself. Once you start minting, those resources have only a short way to go, and the far villages have room again.</li>' +
-            '<li><b>Minting now</b>: every village sends straight to its mint village, and nowhere else. Coins need wood, clay and iron in a fixed proportion, so each load is mixed to match what the mint is short of.</li></ul>'],
+            '<ul><li><b>Minting now</b>: every village sends straight to its mint village. If you allow it, villages that cannot keep up also send to a village on the way.</li>' +
+            '<li><b>Pre-mint</b>: before you start, it moves resources from the villages far from your mint into the villages closest to it, and into the mint village itself. Once you start minting, those resources have only a short way to go, and the far villages have room again.</li></ul>' +
+            '<p>Every send is in coin ratio (' + COIN_COST.map((a) => a / 1000).join(' : ') + '). So a village that has run out of one resource sends nothing, and what it has too much of stays there.</p>'],
         ['How to use it',
             '<ol><li>Run the script. It reads your villages and groups first, which takes a moment.</li>' +
             '<li>In <b>Settings</b>, choose each mint village and the group of villages that send to it. If you have no groups, choose All villages.</li>' +
-            '<li>Choose <b>Pre-mint</b> and how full the warehouses may get, or <b>Minting now</b>.</li>' +
+            '<li>Choose <b>Minting now</b>, or <b>Pre-mint</b> and how full the warehouses may get.</li>' +
             '<li>Press <b>Plan the pulls</b>. Look at the plan and the map. Point at a village on the map to see what it sends, or why it sends nothing. The Villages tab lists the reasons too.</li>' +
             '<li>Press <b>Send next request</b> once for each line in the list. While that button is selected, Enter does the same.</li>' +
             '<li>When your merchants are back, plan again for the next wave. The script tells you when that is.</li></ol>'],
         ['The settings',
-            '<ul><li><b>Fill warehouses up to</b>: no village is filled above this, mint villages included, counting what it holds, what is already on its way and what its mines add before you start. So villages look a little less full than this when the resources arrive: the mines fill the rest.</li>' +
-            '<li><b>The mint starts in</b>: used to keep room for what the mines add until then.</li>' +
-            '<li><b>Flag booster ends</b>: nothing is sent that would arrive after this time. Leave it empty if you have no end time.</li>' +
+            '<ul><li><b>Flag booster ends</b> (minting now): nothing is sent that would arrive after this time. Leave it empty if you have no end time.</li>' +
+            '<li><b>Allow sending to intermediate villages</b> (minting now): villages with more than their own merchants can bring to the mint also send to a village on the way that has merchants to spare. It sends the resources on the next time you run the script. This can bring in more coins, but it takes more requests.</li>' +
+            '<li><b>I run the script every</b>: merchants that are back wait until you run the script again, so this decides who cannot keep up and who can help. Enter what you will really do. If you run it much less often, resources wait in the intermediate villages and you get fewer coins than by sending straight. If you run it only every couple of hours, sending straight is usually as good, and the plan may use no intermediate villages at all.</li>' +
+            '<li><b>Fill warehouses up to</b>: in a pre-mint, no village is filled above this, mint villages included. While minting, it is the limit for intermediate villages. It counts what a village holds, everything on its way there, and what its mines make until then. It does not count on the village sending anything away, so nothing overflows if you run the script late. Leave room for resource packs you add.</li>' +
+            '<li><b>The mint starts in</b> (pre-mint): used to keep room for what the mines add until then.</li>' +
             '<li><b>Fine tuning</b>: what sending villages keep, how much nearer a pre-mint send must bring the resources, your mine production bonus, and merchant speed (filled in from the world settings).</li></ul>'],
         ['Good to know',
-            '<ul><li>Turn the automatic minting off while you pre-mint, because the mint villages are filled too. Otherwise the coins are made before your flag booster starts.</li>' +
+            '<ul><li>While you are minting, the plan counts on your mint villages turning resources into coins as they arrive. There is no fill limit for them.</li>' +
+            '<li>Turn the automatic minting off while you pre-mint, because the mint villages are filled too. Otherwise the coins are made before your flag booster starts.</li>' +
             '<li>The script only uses merchants that are at home when you plan. Send soon after planning.</li>' +
             '<li>Run it on the map screen to see the plan drawn on the game map as well. Minimise or move this window to see it.</li>' +
             '<li>Your settings are remembered in this browser.</li></ul>'],
@@ -1202,6 +1236,11 @@
     const { $, esc, fmt } = ui;
     const millions = (n) => (n / 1e6).toFixed(1) + 'M';
     const coordOf = (v) => v.x + '|' + v.y;
+
+    const TARGET_HELP = {
+        pre: 'No village is filled above this, mint villages included.',
+        relay: 'No intermediate village is filled above this, even if you run the script later than planned.',
+    };
 
     ui.build([
         { key: 'main', label: 'Plan and send', html:
@@ -1218,20 +1257,24 @@
         { key: 'settings', label: 'Settings', html:
             ui.section('Your mints', game.mintsHtml) +
             ui.section('What do you want to do?',
-                ui.field({ id: 'mode', type: 'radio', label: 'I am', value: 'pre',
-                    options: [['pre', '<b>Pre-mint</b>: fill the villages nearest my mints'],
-                    ['now', '<b>Minting now</b>: pull straight to my mints']] }) +
-                ui.field({ id: 'target', type: 'number', label: 'Fill warehouses up to', value: 80, min: 5, max: 100, unit: '%', cls: 'pre',
-                    help: 'No village is filled above this, mint villages included.' }) +
-                ui.field({ id: 'hours', type: 'number', label: 'The mint starts in', value: 8, min: 0, max: 72, step: 0.5, unit: 'hours', cls: 'pre',
-                    help: 'Room is kept for what the mines add until then.' }) +
+                ui.field({ id: 'mode', type: 'radio', label: 'I am', value: 'now',
+                    options: [['now', '<b>Minting now</b>: pull to my mints'],
+                    ['pre', '<b>Pre-mint</b>: fill the villages nearest my mints']] }) +
                 ui.field({ id: 'end', type: 'datetime-local', label: 'Flag booster ends', cls: 'now',
-                    help: 'Server time. Nothing is sent that would arrive later. Leave empty if there is no end.' })) +
+                    help: 'Server time. Nothing is sent that would arrive later. Leave empty if there is no end.' }) +
+                ui.field({ id: 'relay', type: 'checkbox', label: 'Allow sending to intermediate villages', cls: 'now',
+                    help: 'If this is off, every village sends straight to its mint village.' }) +
+                ui.field({ id: 'every', type: 'number', label: 'I run the script every', value: 30, min: 1, max: 1440, unit: 'minutes', cls: 'relay',
+                    help: 'Decides which villages need help and which can give it.' }) +
+                ui.field({ id: 'target', type: 'number', label: 'Fill warehouses up to', value: 80, min: 5, max: 100, unit: '%', cls: 'pre relay',
+                    help: TARGET_HELP.pre }) +
+                ui.field({ id: 'hours', type: 'number', label: 'The mint starts in', value: 8, min: 0, max: 72, step: 0.5, unit: 'hours', cls: 'pre',
+                    help: 'Room is kept for what the mines add until then.' })) +
             ui.more('Fine tuning',
                 ui.field({ id: 'keep', type: 'number', label: 'Sending villages keep', value: 0, min: 0, max: 95, unit: '% of their warehouse' }) +
                 ui.field({ id: 'nearer', type: 'number', label: 'A send must bring resources nearer by', value: 4, min: 0.5, step: 0.5,
                     unit: 'fields', cls: 'pre' }) +
-                ui.field({ id: 'bonus', type: 'number', label: 'Mine production bonus', value: 20, min: 0, max: 300, unit: '%', cls: 'pre',
+                ui.field({ id: 'bonus', type: 'number', label: 'Mine production bonus', value: 20, min: 0, max: 300, unit: '%', cls: 'pre relay',
                     help: 'Premium bonus, flags and similar, on top of the mine level.' }) +
                 ui.field({ id: 'speed', type: 'number', label: 'Merchants need', min: 0.01, step: 0.01, unit: 'minutes per field',
                     help: 'Filled in from the world settings.' })) +
@@ -1242,10 +1285,10 @@
     let plan = null, requests = [], next = 0;
     let stale = false;              // something failed since the plan was made: make a new one before sending any more
     let recalculating = false, letGo = () => {};
-    const saved = game.load('settings') || {};
-    const settingIds = ['target', 'hours', 'end', 'keep', 'nearer', 'bonus', 'speed'];
+    const saved = game.load('options') || {};
+    const settingIds = ['every', 'target', 'hours', 'end', 'keep', 'nearer', 'bonus', 'speed'];
     const radio = (value) => ui.root.querySelector('input[name="hgmp_mode"][value="' + value + '"]');
-    const mode = () => (radio('now').checked ? 'now' : 'pre');
+    const mode = () => (radio('pre').checked ? 'pre' : 'now');
     const canUse = game.hasFeature('Premium');
     const mints = game.mintSettings((world) => {
         if (!$('speed').value) $('speed').value = world.minutesPerField;
@@ -1266,8 +1309,11 @@
         $('clearmap').disabled = !gameMap.hooked;
     }
     function showMode() {
-        ui.root.querySelectorAll('.hg-row.pre').forEach((el) => { el.hidden = mode() !== 'pre'; });
-        ui.root.querySelectorAll('.hg-row.now').forEach((el) => { el.hidden = mode() !== 'now'; });
+        const shown = mode() === 'pre' ? ['pre'] : $('relay').checked ? ['now', 'relay'] : ['now'];
+        ui.root.querySelectorAll('.hg-row.pre, .hg-row.now, .hg-row.relay').forEach((el) => {
+            el.hidden = !shown.some((name) => el.classList.contains(name));
+        });
+        $('target').closest('.hg-row').querySelector('.hg-help').textContent = TARGET_HELP[mode() === 'pre' ? 'pre' : 'relay'];
     }
     game.onChange(() => {
         if (game.stopped()) { stale = !!plan; letGo(); }        // a key that is still held down must not press the button again
@@ -1324,14 +1370,17 @@
 
     // ==================================================================== step 1: plan
     function readSettings() {
-        const s = { mode: mode(), end: $('end').value };
+        const s = { mode: mode(), end: $('end').value, relay: $('relay').checked };
+        const fills = s.mode === 'pre' || s.relay;              // villages are filled up, so the limit and the mines count
         for (const id of settingIds) if (id !== 'end') s[id] = parseFloat($(id).value);
         const wrong = mints.problem() ||
             (!(s.speed > 0) ? 'Enter how many minutes merchants need per field (under Fine tuning).' : null) ||
             (!(s.keep >= 0 && s.keep < 100) ? 'What sending villages keep must be from 0 to under 100%.' : null) ||
-            (s.mode === 'pre' && !(s.target > 0 && s.target <= 100) ? 'Warehouses can be filled up to 1 to 100%.' : null) ||
+            (s.mode === 'now' && s.relay && !(s.every >= 1 && s.every <= 1440)
+                ? 'Enter how often you run the script, from 1 to 1,440 minutes.' : null) ||
+            (fills && !(s.target > 0 && s.target <= 100) ? 'Warehouses can be filled up to 1 to 100%.' : null) ||
             (s.mode === 'pre' && !(s.hours >= 0) ? 'Enter in how many hours the mint starts (0 or more).' : null) ||
-            (s.mode === 'pre' && !(s.nearer > 0 && s.bonus >= 0) ? 'Check the numbers under Fine tuning.' : null);
+            ((fills && !(s.bonus >= 0)) || (s.mode === 'pre' && !(s.nearer > 0)) ? 'Check the numbers under Fine tuning.' : null);
         if (wrong) throw new Error(wrong);
         s.minutesLeft = s.mode === 'now' && s.end ? (new Date(s.end).getTime() - serverNow().getTime()) / 60000 : Infinity;
         if (!(s.minutesLeft > 0)) throw new Error('The end of the flag booster is in the past. Correct it, or leave it empty.');
@@ -1340,15 +1389,15 @@
     async function makePlan() {
         const s = readSettings();
         mints.remember();
-        game.save('settings', s);
+        game.save('options', s);
         // Read everything fresh: stock and merchants change all the time
         const now = await mints.readNow(), mintList = now.mints;
         const onWay = ownOnWay();
         let mines = new Map(), world = game.knownWorld() || { speed: 1, baseProd: 30 };
-        if (s.mode === 'pre') {                                 // only filling villages up needs these
+        if (s.mode === 'pre' || s.relay) {                      // only filling villages up needs these
             ui.message('Reading the transports on their way…');
             (await readIncoming()).forEach((res, to) => onWay.set(to, res.map((a, r) => Math.max(a, (onWay.get(to) || [0, 0, 0])[r]))));
-            if (s.hours > 0) mines = await game.readMines(now.senders.concat(mintList).map((v) => v.id));
+            if (s.mode === 'now' || s.hours > 0) mines = await game.readMines(now.senders.concat(mintList).map((v) => v.id));
         }
         await game.restoreGroup();
 
@@ -1357,17 +1406,18 @@
         const villages = now.senders.map((v) => entry(v, v.mint, false)).concat(mintList.map((m, k) => entry(m, k, true)));
         plan = s.mode === 'pre'
             ? planPreMint(villages, mintList, { target: s.target, hours: s.hours, keep: s.keep, minSave: s.nearer, mpf: s.speed })
-            : planMintNow(villages, mintList, { minutesLeft: s.minutesLeft, keep: s.keep, mpf: s.speed });
+            : planMintNow(villages, mintList, { minutesLeft: s.minutesLeft, keep: s.keep, mpf: s.speed, relay: s.relay, every: s.every,
+                target: s.target });
         plan.mints = mintList; plan.settings = s;
 
-        // One request per receiving village, asking all of its senders at once; the biggest first
+        // One request per receiving village, asking all of its senders at once: the biggest first, and while minting the mints first
         const byTarget = new Map();
         for (const e of plan.sends) {
             if (!byTarget.has(e.to.id)) byTarget.set(e.to.id, { to: e.to, sends: [], total: 0, res: [0, 0, 0] });
             const r = byTarget.get(e.to.id);
             r.sends.push(e); r.total += e.total; r.res = [r.res[0] + e.wood, r.res[1] + e.clay, r.res[2] + e.iron];
         }
-        requests = [...byTarget.values()].sort((a, b) => b.total - a.total);
+        requests = [...byTarget.values()].sort((a, b) => (s.mode === 'now' ? b.to.isMint - a.to.isMint : 0) || b.total - a.total);
         next = 0;
         stale = recalculating = false;
         $('log').textContent = '';
@@ -1432,8 +1482,9 @@
             ' fields, ' + e.arriveMin + ' min, ' + e.merchants + (e.merchants === 1 ? ' merchant)' : ' merchants)'));
         if (v.why) lines.push('<b>Sends nothing:</b> ' + esc(v.why));
         if (n.inn.length) lines.push('<b>Receives</b> ' + amounts(v.got) + ' from ' + villagesText(n.inn.length));
+        const changes = (n.out.length || n.inn.length) && !(v.isMint && plan.settings.mode === 'now');      // a mint makes coins of it
         lines.push('Holds ' + v.stock.map(fmt).join(' / ') + ' (' + pct(v.stock) + ' full)' +
-            (n.out.length || n.inn.length ? ', after this plan ' + after.map(fmt).join(' / ') + ' (' + pct(after) + ')' : '') + '.' +
+            (changes ? ', after this plan ' + after.map(fmt).join(' / ') + ' (' + pct(after) + ')' : '') + '.' +
             (v.isMint ? '' : ' Merchants at home: ' + v.home + ' of ' + v.merchants + '.'));
         return lines.join('<br>');
     };
@@ -1448,19 +1499,20 @@
             [fmt(st.merchants), 'Merchants used']];
         if (s.mode === 'pre') cards.push([st.meanBefore.toFixed(1) + ' &rarr; ' + st.meanAfter.toFixed(1),
             'Average distance to the mint, in fields']);
-        else if (s.minutesLeft < Infinity) cards.push([Math.floor(s.minutesLeft / 60) + 'h ' + Math.floor(s.minutesLeft % 60) + 'm',
+        if (s.mode === 'now' && s.relay) cards.push([st.relays, 'Intermediate villages used'], [millions(st.relayed), 'Sent to them']);
+        if (s.minutesLeft < Infinity) cards.push([Math.floor(s.minutesLeft / 60) + 'h ' + Math.floor(s.minutesLeft % 60) + 'm',
             'Until the flag booster ends']);
         if (back.length) cards.push([clockIn(back[back.length >> 1]), 'Half the merchants are back'],
             [clockIn(back[back.length - 1]), 'All merchants are back']);
         if (st.tooLate > 0) cards.push([millions(st.tooLate), 'Too far to arrive in time']);
-        if (st.heldBack > 100000) cards.push([millions(st.heldBack), 'Held back: more than the mint can use now']);
         $('stats').innerHTML = ui.stats(cards);
         const place = (v) => v.name + ' (' + coordOf(v) + ')',
             full = (v) => Math.round((100 * Math.max(...RES.map((r) => v.stock[r] + v.incoming[r] + v.got[r] - v.sent[r]))) / v.cap) + '%';
         ui.table('requests', [['#', 1], ['Status'], ['Receives'], ['From'], ['Wood', 1], ['Clay', 1], ['Iron', 1],
-            [s.mode === 'pre' ? 'Full on arrival' : 'Longest trip', 1]],
+            ['Longest trip', 1]].concat(s.mode === 'pre' || s.relay ? [['Full on arrival', 1]] : []),
             requests.map((r, n) => [n + 1, '', place(r.to), villagesText(r.sends.length), fmt(r.res[0]), fmt(r.res[1]), fmt(r.res[2]),
-                s.mode === 'pre' ? full(r.to) : Math.max(...r.sends.map((e) => e.arriveMin)) + ' min']));
+                Math.max(...r.sends.map((e) => e.arriveMin)) + ' min', s.mode === 'now' && r.to.isMint ? '-' : full(r.to)]
+                .slice(0, s.mode === 'pre' || s.relay ? 9 : 8)));
         ui.table('sends', [['From'], ['To'], ['Wood / clay / iron', 1], ['Merchants', 1], ['Fields', 1], ['Arrives in', 1]],
             plan.sends.slice().sort((a, b) => b.from.dm - a.from.dm).map((e) => [place(e.from), place(e.to),
                 [e.wood, e.clay, e.iron].map(fmt).join(' / '), e.merchants, e.hop.toFixed(1), e.arriveMin + ' min']));
@@ -1472,7 +1524,8 @@
         const ring = (label, L) => {
             const cap = L.reduce((a, v) => a + 3 * v.cap, 0) || 1, now = L.reduce((a, v) => a + total3(v.stock), 0),
                 change = L.reduce((a, v) => a + total3(v.got) - total3(v.sent), 0);
-            return [label, L.length, Math.round((100 * now) / cap) + '%', Math.round((100 * (now + change)) / cap) + '%'];
+            return [label, L.length, Math.round((100 * now) / cap) + '%',
+                s.mode === 'now' && L.length && L[0].isMint ? '-' : Math.round((100 * (now + change)) / cap) + '%'];
         };
         const bands = RINGS.slice(0, -1).map((from, i) => {
             const to = RINGS[i + 1], label = to === Infinity ? 'over ' + from + ' fields' : from + ' to ' + to + ' fields';
@@ -1506,47 +1559,11 @@
         else if (!n && plan.settings.mode === 'pre') text = 'Nothing to move right now: the villages near your mints are full, the far ones are empty, or the merchants are out.';
         else if (!n) text = 'Nothing to pull right now: your merchants are out, or nothing would arrive in time.';
         else if (!r) {
-            text = '<b>This wave is sent.</b><br>Plan the next one when merchants are back: half at ' + clockIn(back[back.length >> 1]) + ', all by ' +
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                
-                clockIn(back[back.length - 1]) + '.';
+            const s = plan.settings;
+            text = '<b>This wave is sent.</b><br>Plan the next one ' + (s.mode === 'now' && s.relay
+                ? 'in ' + s.every + ' minutes, as you entered. Merchants are back: half at '
+                : 'when merchants are back: half at ') +
+                clockIn(back[back.length >> 1]) + ', all by ' + clockIn(back[back.length - 1]) + '.';
         } else if (!game.canRequestResources()) {
             text = 'The game\'s function for requesting resources is not on this page. Run the script on another game page to send.';
         } else {
@@ -1572,9 +1589,10 @@
 
     // ==================================================================== start
     for (const id of settingIds) if (saved[id] != null) $(id).value = saved[id];
-    if (saved.mode === 'now') radio('now').checked = true;
+    if (saved.mode === 'pre') radio('pre').checked = true;
+    $('relay').checked = saved.relay === true;
     if (!$('speed').value && game.knownWorld()) $('speed').value = game.knownWorld().minutesPerField;
-    [radio('pre'), radio('now')].forEach((r) => r.addEventListener('change', showMode));
+    [radio('pre'), radio('now'), $('relay')].forEach((r) => r.addEventListener('change', showMode));
     ui.onPress($('calc'), planPressed, true);
     letGo = ui.onPress($('go'), sendNext);
     $('drawmap').addEventListener('click', () => { drawOnGameMap(); refresh(); });

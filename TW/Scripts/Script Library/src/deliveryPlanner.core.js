@@ -27,13 +27,14 @@ function maxLevelStats(v) {
  */
 function planNetwork(senders, mints, opt) {
     // chunks:   a delivery uses 1/chunks of the village's merchants. ratio: how a delivery is split into wood, clay, iron.
+    // fireMin:  a route sends at most one delivery in this many minutes.
     // headroom: the network is planned for this much more than packsPct, so villages that only just keep up at
     //           packsPct get a stop as well (simulated: no different at the planned rate, clearly better above it).
     // minSave:  a village only sends to a stop if that trip is at least this many fields shorter than going direct.
     // detour:   ... and only if the path through the stop is at most this much longer than the straight line.
     // directOnly: no stops at all, every route goes straight to the mint.
     const o = Object.assign({ packsPct: 100, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, ratio: [28, 30, 25], headroom: 1.15, minSave: 2,
-        detour: 1.15, tickLossMin: 2, pullEveryMin: 30, awakeFrac: 16 / 24, directOnly: false }, opt || {});
+        detour: 1.15, tickLossMin: 2, fireMin: 2, pullEveryMin: 30, awakeFrac: 16 / 24, directOnly: false }, opt || {});
     const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
     const tmin = (a, b) => Math.max(1, Math.round(D(a, b) * o.mpf));         // one-way minutes
     const cyc = (a, b) => (2 * tmin(a, b) + o.tickLossMin) / 60;              // hours per round trip
@@ -52,16 +53,20 @@ function planNetwork(senders, mints, opt) {
         return (Math.min(have(0) / z.a[0], have(1) / z.a[1], have(2) / z.a[2]) * z.k) / o.hours;
     };
 
+    // What a route can carry per hour, in loads of 1000: all merchants once per round trip, but with many small deliveries
+    // over a short distance, not more than one delivery every fireMin minutes.
+    const carries = (s, to) => Math.min(s.mer / cyc(s, to), (Math.floor(s.mer / o.chunks) * 60) / o.fireMin);
+
     const unroutable = senders.filter((s) => Math.floor(s.mer / o.chunks) < 1);
     const V = senders.filter((s) => Math.floor(s.mer / o.chunks) >= 1).map((s, idx) => {
         const m = mints[s.mint];
         const lam = lamAt(s, o.packsPct * o.headroom);
-        const cm = cyc(s, m);
+        const capOut = carries(s, m);
         const pull = (Math.ceil((2 * tmin(s, m) + 1) / o.pullEveryMin) * o.pullEveryMin) / 60;
         const manualCap = (s.mer * o.awakeFrac) / pull;
         return Object.assign({}, s, {
-            idx, dm: D(s, m), lam, capOut: s.mer / cm, direct: Math.min(lam, s.mer / cm),
-            struggling: lam * cm > s.mer + 1e-9, manualCap, manualRate: Math.min(lam, manualCap),
+            idx, dm: D(s, m), lam, capOut, direct: Math.min(lam, capOut),
+            struggling: lam > capOut + 1e-9, manualCap, manualRate: Math.min(lam, manualCap),
         });
     });
     const N = V.length;
@@ -77,7 +82,7 @@ function planNetwork(senders, mints, opt) {
     for (const f of strugglers) {
         cand.set(f.idx, V.filter((j) => j.mint === f.mint && !j.struggling && j.idx !== f.idx && j.dm <= f.dm - 0.5 &&
             f.dm - D(f, j) >= Math.max(o.minSave, 1e-9) && D(f, j) + j.dm <= o.detour * f.dm)
-            .map((j) => ({ j: j.idx, x: Math.min(f.lam, f.mer / cyc(f, j)) })));
+            .map((j) => ({ j: j.idx, x: Math.min(f.lam, carries(f, j)) })));
     }
 
     // Best assignment of struggling villages to the allowed stops (greedy, then move/swap improvement)
@@ -191,7 +196,7 @@ function planNetwork(senders, mints, opt) {
         for (const v of V) {
             need += lamAt(v, pct);
             const c = best.manualSet.has(v.idx) ? null : best.res.target.get(v.idx);
-            if (c) inflow[c.j] += Math.min(lamAt(v, pct), v.mer / cyc(v, V[c.j]));
+            if (c) inflow[c.j] += Math.min(lamAt(v, pct), carries(v, V[c.j]));
         }
         for (const v of V) {
             if (best.manualSet.has(v.idx)) total += Math.min(lamAt(v, pct), v.manualCap);

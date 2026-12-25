@@ -8,8 +8,10 @@
 ## Description
 Mint Pull plans and sends resource requests for players who mint coins. You choose your mint villages and the village group that sends to each one. Then it works in one of two ways:
 
+- **Minting now:** every village sends straight to its mint village, and nothing is sent that would arrive after your flag booster ends. If you allow it, villages that cannot keep up also send to a village on the way that has merchants to spare. You enter how often you run the script and how full those villages may get, and none is filled above that.
 - **Pre-mint:** before you start minting, it moves resources from the villages far away into the villages nearest your mint, up to a warehouse limit you set. Nothing is filled above that limit, counting resources already on their way and mine production.
-- **Minting now:** every village sends straight to its mint village. Each load is mixed to match what the mint is short of, and nothing is sent that would arrive after your flag booster ends.
+
+Every send is in coin ratio (28 : 30 : 25).
 
 You see the whole plan as a list and on a map before anything is sent. Point at a village on the map to see what it sends, or why it sends nothing. The same reasons are listed on the Villages tab. Each press of "Send next request" sends one request to the market. A Help tab explains every step and setting.
 

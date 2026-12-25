@@ -847,13 +847,14 @@
      */
     function planNetwork(senders, mints, opt) {
         // chunks:   a delivery uses 1/chunks of the village's merchants. ratio: how a delivery is split into wood, clay, iron.
+        // fireMin:  a route sends at most one delivery in this many minutes.
         // headroom: the network is planned for this much more than packsPct, so villages that only just keep up at
         //           packsPct get a stop as well (simulated: no different at the planned rate, clearly better above it).
         // minSave:  a village only sends to a stop if that trip is at least this many fields shorter than going direct.
         // detour:   ... and only if the path through the stop is at most this much longer than the straight line.
         // directOnly: no stops at all, every route goes straight to the mint.
         const o = Object.assign({ packsPct: 100, hours: 24, mpf: 3, maxRoutes: 250, chunks: 3, ratio: [28, 30, 25], headroom: 1.15, minSave: 2,
-            detour: 1.15, tickLossMin: 2, pullEveryMin: 30, awakeFrac: 16 / 24, directOnly: false }, opt || {});
+            detour: 1.15, tickLossMin: 2, fireMin: 2, pullEveryMin: 30, awakeFrac: 16 / 24, directOnly: false }, opt || {});
         const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
         const tmin = (a, b) => Math.max(1, Math.round(D(a, b) * o.mpf));         // one-way minutes
         const cyc = (a, b) => (2 * tmin(a, b) + o.tickLossMin) / 60;              // hours per round trip
@@ -872,16 +873,20 @@
             return (Math.min(have(0) / z.a[0], have(1) / z.a[1], have(2) / z.a[2]) * z.k) / o.hours;
         };
 
+        // What a route can carry per hour, in loads of 1000: all merchants once per round trip, but with many small deliveries
+        // over a short distance, not more than one delivery every fireMin minutes.
+        const carries = (s, to) => Math.min(s.mer / cyc(s, to), (Math.floor(s.mer / o.chunks) * 60) / o.fireMin);
+
         const unroutable = senders.filter((s) => Math.floor(s.mer / o.chunks) < 1);
         const V = senders.filter((s) => Math.floor(s.mer / o.chunks) >= 1).map((s, idx) => {
             const m = mints[s.mint];
             const lam = lamAt(s, o.packsPct * o.headroom);
-            const cm = cyc(s, m);
+            const capOut = carries(s, m);
             const pull = (Math.ceil((2 * tmin(s, m) + 1) / o.pullEveryMin) * o.pullEveryMin) / 60;
             const manualCap = (s.mer * o.awakeFrac) / pull;
             return Object.assign({}, s, {
-                idx, dm: D(s, m), lam, capOut: s.mer / cm, direct: Math.min(lam, s.mer / cm),
-                struggling: lam * cm > s.mer + 1e-9, manualCap, manualRate: Math.min(lam, manualCap),
+                idx, dm: D(s, m), lam, capOut, direct: Math.min(lam, capOut),
+                struggling: lam > capOut + 1e-9, manualCap, manualRate: Math.min(lam, manualCap),
             });
         });
         const N = V.length;
@@ -897,7 +902,7 @@
         for (const f of strugglers) {
             cand.set(f.idx, V.filter((j) => j.mint === f.mint && !j.struggling && j.idx !== f.idx && j.dm <= f.dm - 0.5 &&
                 f.dm - D(f, j) >= Math.max(o.minSave, 1e-9) && D(f, j) + j.dm <= o.detour * f.dm)
-                .map((j) => ({ j: j.idx, x: Math.min(f.lam, f.mer / cyc(f, j)) })));
+                .map((j) => ({ j: j.idx, x: Math.min(f.lam, carries(f, j)) })));
         }
 
         // Best assignment of struggling villages to the allowed stops (greedy, then move/swap improvement)
@@ -1011,7 +1016,7 @@
             for (const v of V) {
                 need += lamAt(v, pct);
                 const c = best.manualSet.has(v.idx) ? null : best.res.target.get(v.idx);
-                if (c) inflow[c.j] += Math.min(lamAt(v, pct), v.mer / cyc(v, V[c.j]));
+                if (c) inflow[c.j] += Math.min(lamAt(v, pct), carries(v, V[c.j]));
             }
             for (const v of V) {
                 if (best.manualSet.has(v.idx)) total += Math.min(lamAt(v, pct), v.manualCap);
@@ -1033,7 +1038,7 @@
     const ROUTE_TIME = '0.001';     // "time" of a recurring route: it fires about every 2 minutes if it can
     const MAX_ROUTES = 250;         // the most trading routes the game allows
     const CHECK_EVERY = 10;         // after this many new routes, check that they are in the route list (also after the first and the last)
-    const CHUNKS = 3;               // a delivery uses a third of the village's merchants, so three are on the road at once
+    const MAX_PARTS = 20;           // the most deliveries a village's merchants can be split into; more only slows them down
     const COIN_RATIO = [28, 30, 25];    // wood, clay and iron in one coin
     const HEADROOM = 1.15;          // plan for 15% more packs than entered, so villages that only just keep up get a stop too
     const MIN_SAVING = 2;           // the trip to a stop must be at least this many fields shorter than to the mint
@@ -1056,12 +1061,12 @@
             '<p>Routes that already exist are skipped, so you can stop at any time and go on later: plan again, and it carries on where you were.</p>'],
         ['The settings',
             '<ul><li><b>Each delivery</b>: in coin ratio, so everything that arrives can be minted, or equal amounts of wood, clay and iron.</li>' +
+            '<li><b>Split each village\'s merchants into</b>: how many deliveries the merchants of a village are divided over. With 3, each delivery uses a third of them, so three can be on the road at the same time. A village only sends when it holds the full amount of a delivery, so with more, smaller deliveries, villages with few resources can still send. The drawback is that full villages empty slightly slower than with bigger deliveries, because a route sends one delivery about every 2 minutes.</li>' +
             '<li><b>Resource packs used per day</b>: how much you add with packs, in % of the warehouse. The plan counts this together with what your villages hold now and what their mines make in a day. The more packs you use, the less the resources you hold now matter. Enter 0 if you use none.</li>' +
             '<li><b>Only deliver direct to mint village</b>: no stops. Simpler, but villages far from the mint may not keep up when you use many packs.</li>' +
             '<li><b>Fine tuning</b>: how often you empty the villages without a route by hand, and how long you sleep, because nobody empties them then. If you use many packs, this can change which villages become stops. Also your mine production bonus, merchant speed (filled in from the world settings), and whether to plan as if every village had market 25 and warehouse 30.</li></ul>'],
         ['Good to know',
-            '<ul><li>Each delivery uses a third of the village\'s merchants, so three deliveries are on the road at the same time.</li>' +
-            '<li>A route only sends when the village has the full amount and enough merchants.</li>' +
+            '<ul><li>A route only sends when the village has the full amount and enough merchants.</li>' +
             '<li>The script checks that new routes really exist: after the first one, after every ' + CHECK_EVERY + ', and after the last.</li>' +
             '<li>The script never deletes a route. If you have old routes that do not fit the new plan, delete them yourself in the Account Manager first.</li>' +
             '<li>Routes that forward are created before the routes that feed them, so nothing piles up while you are still creating.</li>' +
@@ -1096,6 +1101,8 @@
             ui.section('The routes',
                 ui.field({ id: 'split', type: 'radio', label: 'Each delivery', value: 'coin',
                     options: [['coin', 'Coin ratio (' + COIN_RATIO.join(' : ') + ')'], ['equal', 'Equal amounts of wood, clay and iron']] }) +
+                ui.field({ id: 'parts', type: 'number', label: 'Split each village\'s merchants into', value: 3, min: 1, max: MAX_PARTS,
+                    unit: 'deliveries', help: 'More: villages with few resources can still send. Fewer: full villages empty slightly faster.' }) +
                 ui.field({ id: 'packs', type: 'number', label: 'Resource packs used per day', value: 100, min: 0, unit: '% of the warehouse' }) +
                 ui.field({ id: 'direct', type: 'checkbox', label: 'Only deliver direct to mint village',
                     help: 'No village forwards for another one.' })) +
@@ -1117,7 +1124,7 @@
     let queue = [], sent = [];      // routes still to create; routes sent and not yet seen in the route list
     let checkedOnce = false, tooMany = '';
     const saved = game.load('options') || {};
-    const numberIds = ['packs', 'pull', 'sleep', 'bonus', 'speed'];
+    const numberIds = ['parts', 'packs', 'pull', 'sleep', 'bonus', 'speed'];
     const radio = (value) => ui.root.querySelector('input[name="hgdp_split"][value="' + value + '"]');
     const hasPremium = game.hasFeature('Premium'), hasManager = game.hasFeature('AccountManager'), canUse = hasPremium && hasManager;
     const mints = game.mintSettings((world) => {
@@ -1184,6 +1191,8 @@
         const s = { split: radio('coin').checked ? 'coin' : 'equal', direct: $('direct').checked, assume: $('assume').checked };
         for (const id of numberIds) s[id] = parseFloat($(id).value);
         const wrong = mints.problem() ||
+            (!(Number.isInteger(s.parts) && s.parts >= 1 && s.parts <= MAX_PARTS)
+                ? 'Merchants can be split into 1 to ' + MAX_PARTS + ' deliveries, in whole numbers.' : null) ||
             (!(s.packs >= 0) ? 'Enter how many resource packs you use per day (0 or more).' : null) ||
             (!(s.speed > 0) ? 'Enter how many minutes merchants need per field (under Fine tuning).' : null) ||
             (!(s.sleep >= 0 && s.sleep < 24) ? 'Sleep per day must be from 0 to under 24 hours (under Fine tuning).' : null) ||
@@ -1207,8 +1216,8 @@
                 prodBy: game.production(v, mines, world, s.bonus) };
         });
         const made = planNetwork(senders, now.mints, {
-            packsPct: s.packs, mpf: s.speed, maxRoutes: MAX_ROUTES, chunks: CHUNKS, ratio: s.split === 'coin' ? COIN_RATIO : [1, 1, 1],
-                headroom: HEADROOM, minSave: MIN_SAVING, detour: MAX_DETOUR,
+            packsPct: s.packs, mpf: s.speed, maxRoutes: MAX_ROUTES, chunks: s.parts, ratio: s.split === 'coin' ? COIN_RATIO : [1, 1, 1],
+            headroom: HEADROOM, minSave: MIN_SAVING, detour: MAX_DETOUR,
             pullEveryMin: s.pull, awakeFrac: (24 - s.sleep) / 24, directOnly: s.direct,
         });
         if (!made.routes.length) throw new Error('No routes could be planned: the villages have too few merchants.');

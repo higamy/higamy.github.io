@@ -101,23 +101,37 @@ Will chose template B, the parchment window: it floats over any game page, so it
 
 ### Mint Pull (from `../Unapproved/mintSends.js`; called Fast Pull at first)
 One list of mint villages and groups, and a choice between two modes:
+- **Minting now** (`planMintNow`, the default): every village sends straight to its mint village. With "Allow sending to intermediate villages" (off by default), villages that cannot keep up also send to a village on the way (`planRelays`).
 - **Pre-mint** (`planPreMint`): fills the villages nearest the mints up to a warehouse limit. The furthest villages are paired with the nearest room, then each sender gets the receivers closest to it. A send must bring resources at least 4 fields nearer (2 in `mintSends.js`): same coins, fewer requests.
-- **Minting now** (`planMintNow`): pulls only into the mint villages (Will's rule). Villages that cannot carry everything load what the mint will be shortest of when they arrive, and nothing is sent that the mint could neither use nor store.
 
-The mint villages are always filled too in a pre-mint, so automatic minting must be off (said in the Help). Every village that sends nothing gets a reason from the planning code (`why`), which the map shows at the pointer and the Villages tab lists.
+**Every send is in coin ratio, in both modes (Will's rule, 24 Dec 2026), and fills whole merchants.** So the planning counts in merchants (`coinLoad`, `loadsIn`). Do not go back to loading what the mint is shortest of. That made more coins in the simulations, but it is not what Will wants. The price of the ratio: 0.3 to 4.3% fewer coins over a mint with pre-mint waves, 12 to 14% fewer in a 4 hour mint straight from the saved stock, where the villages and both mints were very short of clay. On the saved page 82.2M is held, of which 68.5M fits the ratio. What a mint has too much of when it starts is never used up by the script.
 
-Merchants left over after the pairing (above all when few are at home) are then filled with whatever fits, in villages that already receive something if possible. On the saved page this went from 87 to 282 sending villages and 2,273 to 2,605 merchants, in the same 5 requests. With all merchants at home it changes almost nothing (+0.4%).
+The mint villages are always filled too in a pre-mint, so automatic minting must be off (said in the Help). While minting there is no limit for the mints: the plan counts on them making coins of what arrives. Every village that sends nothing gets a reason from the planning code (`why`), which the map shows at the pointer and the Villages tab lists.
 
-Simulated on the saved villages, coins compared with the pulls of `mintSends.js` without forwarding and without a pre-mint:
+Simulated on the saved villages (`sim_mint_pull.js`), straight to the mint, coins compared with the pulls of `mintSends.js` without forwarding and without a pre-mint:
 
 | Case | Old pre-mint and pulls | Mint Pull |
 |---|---|---|
-| 24 h, 300% packs, hourly pre-mint waves | +7.3% | +14.2% |
-| 8 h, 100% packs, 3 waves | +12.3% | +21.9% |
-| 4 h, no packs, 1 wave | +12.4% | +19.2% |
-| 24 h, no packs, 3 waves | +0.4% | +0.3% |
+| 24 h, 300% packs, hourly pre-mint waves | +7.3% | +11.0% |
+| 8 h, 100% packs, 3 waves | +12.3% | +18.3% |
+| 4 h, no packs, 1 wave | +12.4% | +14.0% |
+| 24 h, no packs, 3 waves | +0.4% | 0.0% |
 
-Pulling only into the mints costs nothing worth having: against forwarding through nearer villages it makes between 0.9% fewer and 2.4% more coins, with far fewer requests.
+**Intermediate villages (`planRelays`).** Merchants that are back wait for the next run, so a trip costs a whole number of runs. How often the player runs the script therefore decides who cannot keep up and who has merchants to spare, and it is a setting (default 30 minutes).
+- Rules (constants in `RELAY`): plan 150 minutes ahead (or 3 times the way of a far village, for slow worlds), at least 2 fields nearer, at most 15% longer than the straight way, count on half of the spare merchants, and an intermediate village must get at least 80% of what its merchants carry, or it is not worth a request. Planning for a whole day instead of 150 minutes gave less.
+- **No village overflows, however late the script is run (Will's rule).** The limit counts what the village holds, everything on its way, and mine output until the last of it arrives. It never counts on the village sending anything away. The mints are requested first.
+- Simulated (`sim_relay_pull.js`), coins compared with sending straight, end of the mint known:
+
+| Run every | 4 h, no packs | 8 h, no packs | 4 h, 300% packs | 8 h, 300% packs |
+|---|---|---|---|---|
+| 15 min | +8.0% | 0.0% | +8.1% | +5.9% |
+| 30 min | +7.8% | +0.8% | +6.2% | +9.0% |
+| 60 min | +8.0% | +1.2% | +9.7% | +8.5% |
+| 90 and 120 min | 0 | 0 | 0 | 0 |
+
+- It takes about 8 more requests per run on average, and up to 60 in the first run with all merchants home.
+- An exact solver (merchant time only, no rounding) put the best possible gain at 0% for a run every 2 hours. The method reached nearly all of what is possible at 60 minutes and more, and about two thirds or more at 15 and 30.
+- Run much less often than entered, it costs coins: says 30 and runs every 120, -10%; says 60 and runs every 120, -7%; runs once and never again, -41%. Nothing overflowed in any of these.
 
 It is not based on `optiMintMulti.js`, because that is a patched copy of secundum's optiMint2 and would need their permission.
 
@@ -127,6 +141,7 @@ Changed for the library: reads the villages and groups when it is run, checks th
 Changed on 24 Dec 2026 at Will's request:
 - **Fewer settings.** The route limit (250) and the check every 10 routes are constants at the top of `src/deliveryPlanner.js`. Overnight mode is gone; "Only deliver direct to mint village" (`directOnly`) plans without stops. Defaults: coin ratio, 100% packs. Settings are saved under `options`, so that old saved values do not override the new defaults.
 - **Sleep per day** was a constant for a few hours and is a setting again (Fine tuning, default 8), at Will's request. On the saved villages, with stops allowed and hand emptying every 30 minutes, 0 to 10 hours changes no routes up to 300% packs, and 7 of 250 at 400%. 12 hours changes 3 at 200%, 23 at 300% and 7 at 400%. With "only direct" it never changes the routes, only the estimate.
+- **Split each village's merchants into** (default 3, 1 to 20, whole numbers) is a setting since 24 Dec 2026, at Will's request; it was a constant. A delivery uses `floor(merchants / parts)` merchants. More parts: villages with few resources can still send. Fewer: full villages empty slightly faster. The planning counts that a route sends at most one delivery every 2 minutes (`fireMin`); without that, 15 or more parts were planned as if they had no limit. At 3 parts it plans exactly the same networks as before (0 to 400% packs). Simulated for a day on the saved villages, coins compared with 3 parts: with no packs 1 part -13%, 2 parts -2%, 5 parts +3%, 10 parts +5%; at 100% packs -4%, -1%, +0.6%, +1.2%; at 300% packs -2%, -0.4%, +0.4%, +0.2%, and 20 parts -1.5%. In the first hour 10 parts make 3 to 10% fewer coins than 3, and 20 parts 22 to 36% fewer. So 5 or 6 is never worse than 3 over a day. Routes that already exist keep their size: after changing this, the old ones have to be deleted in the Account Manager.
 - **Current resources count.** A village's load for the day is what it holds now + packs + mine output, per resource, and only as much as fits the proportion of a delivery (`lamAt`). The more packs, the smaller the part of the current stock. The old planner ignored the stock unless Overnight was ticked.
 
 Simulated for a day on the saved villages (`sim_routes.js`), coin ratio, coins compared with the old planning that ignored the stock:
@@ -151,9 +166,11 @@ Left as it is: closing the window in the middle of a plan leaves another village
 ## Tests
 Outside the repo, because they hold Will's villages: `\TW\Deliveries\tests` (the `\TW\` folder outside this repo).
 - `sh run_library_tests.sh [mintpull|planner|core]`: runs the files in `submit/` against a fake game, and the planning code on random worlds and the saved villages (2 to 3 minutes, seven parts at a time). Run `node build.js` first, and not while the tests run.
-- `node plan_limits_test.js`: never more than 250 routes in 72 combinations of settings, and no merchant left at home that could still carry a full load.
+- `node plan_limits_test.js`: never more than 250 routes in 90 combinations of settings, no merchant left at home that could still carry a full load, and no intermediate village above the limit.
 - `node sim_routes.js <packs %> <coin|equal> [every village this full, %]`: a day with a finished route network, minute by minute (the table above).
 - The test helpers wait for the scripts' own request queue, not for a time without requests, so a busy computer does not make them fail.
+- `node sim_parts.js <packs %> [every village this full, %]`: a day with a village's merchants split into 1 to 20 deliveries.
+- `sim_relay_pull.js` (a module, `run({ core, every, really, packs, hours, know, plan })`): minting straight or through intermediate villages, also when the script is run at other times than entered.
 - `node mint_pull_core_test.js`: random worlds against the planning code. `node sim_mint_pull.js 0..3`: the simulations above.
 - `node make_library_page.js library_mock.html`: a page to look at the scripts in a browser. Do this after changing the kit, since the tests cannot see the layout.
 
