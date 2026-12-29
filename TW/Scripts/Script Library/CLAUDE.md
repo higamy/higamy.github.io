@@ -94,6 +94,7 @@ Will chose template B, the parchment window: it floats over any game page, so it
 - Never recognise anything by its English text. Bonus villages are read from the icon class: `bonus_icon_1`, `_2`, `_3` = wood, clay, iron; `_8` = all three; `_9` = storage and merchants (checked on the saved pages).
 - Page links (`.paged-nav-item`) are also there when the list is complete. Use `otherPages(doc)`: it returns none if the selected entry beside them is "all" and not a number.
 - A new script goes in `src/` and in the `SCRIPTS` list in `build.js`.
+- Every class in the window starts with `hg-`. The game has styles for short names: its `.done { display: block; width: 10px; height: 10px }` squashed the sent rows of both scripts on top of each other (found by Will in the game, 29 Dec 2026). `build.js` and the tests refuse any other class.
 - For a new version, change the version in the header comment and in the `higamyUI` call, and add a change log line. The build fails if the two versions differ.
 - Settings are kept per world and player as `higamy_<world>_<player id>_<script>_...`. The chosen mints, the village list, world settings and mine levels are shared by all scripts.
 
@@ -172,6 +173,6 @@ Outside the repo, because they hold Will's villages: `\TW\Deliveries\tests` (the
 - `node sim_parts.js <packs %> [every village this full, %]`: a day with a village's merchants split into 1 to 20 deliveries.
 - `sim_relay_pull.js` (a module, `run({ core, every, really, packs, hours, know, plan })`): minting straight or through intermediate villages, also when the script is run at other times than entered.
 - `node mint_pull_core_test.js`: random worlds against the planning code. `node sim_mint_pull.js 0..3`: the simulations above.
-- `node make_library_page.js library_mock.html`: a page to look at the scripts in a browser. Do this after changing the kit, since the tests cannot see the layout.
+- `node make_library_page.js library_mock.html`: a page to look at the scripts in a browser. Do this after changing the kit, since the tests cannot see the layout. Open it with `?s=mintPull` or `?s=deliveryPlanner`, and add `&css=<address>` to load the game's own stylesheet. Without that the page cannot show what the game's styles do to the window. The address changes with game updates: look for `merged/game.` in the source of the world's `guest.php`.
 
 Neither script has been run in the real game yet. Still to check there: the layout of the transports page (`mode=trader&type=inc`), and drawing on the real game map.

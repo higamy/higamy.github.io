@@ -101,21 +101,21 @@
                 ui.field({ id: 'mode', type: 'radio', label: 'I am', value: 'now',
                     options: [['now', '<b>Minting now</b>: pull to my mints'],
                     ['pre', '<b>Pre-mint</b>: fill the villages nearest my mints']] }) +
-                ui.field({ id: 'end', type: 'datetime-local', label: 'Flag booster ends', cls: 'now',
+                ui.field({ id: 'end', type: 'datetime-local', label: 'Flag booster ends', cls: 'hg-for-now',
                     help: 'Server time. Nothing is sent that would arrive later. Leave empty if there is no end.' }) +
-                ui.field({ id: 'relay', type: 'checkbox', label: 'Allow sending to intermediate villages', cls: 'now',
+                ui.field({ id: 'relay', type: 'checkbox', label: 'Allow sending to intermediate villages', cls: 'hg-for-now',
                     help: 'If this is off, every village sends straight to its mint village.' }) +
-                ui.field({ id: 'every', type: 'number', label: 'I run the script every', value: 30, min: 1, max: 1440, unit: 'minutes', cls: 'relay',
+                ui.field({ id: 'every', type: 'number', label: 'I run the script every', value: 30, min: 1, max: 1440, unit: 'minutes', cls: 'hg-for-relay',
                     help: 'Decides which villages need help and which can give it.' }) +
-                ui.field({ id: 'target', type: 'number', label: 'Fill warehouses up to', value: 80, min: 5, max: 100, unit: '%', cls: 'pre relay',
+                ui.field({ id: 'target', type: 'number', label: 'Fill warehouses up to', value: 80, min: 5, max: 100, unit: '%', cls: 'hg-for-pre hg-for-relay',
                     help: TARGET_HELP.pre }) +
-                ui.field({ id: 'hours', type: 'number', label: 'The mint starts in', value: 8, min: 0, max: 72, step: 0.5, unit: 'hours', cls: 'pre',
+                ui.field({ id: 'hours', type: 'number', label: 'The mint starts in', value: 8, min: 0, max: 72, step: 0.5, unit: 'hours', cls: 'hg-for-pre',
                     help: 'Room is kept for what the mines add until then.' })) +
             ui.more('Fine tuning',
                 ui.field({ id: 'keep', type: 'number', label: 'Sending villages keep', value: 0, min: 0, max: 95, unit: '% of their warehouse' }) +
                 ui.field({ id: 'nearer', type: 'number', label: 'A send must bring resources nearer by', value: 4, min: 0.5, step: 0.5,
-                    unit: 'fields', cls: 'pre' }) +
-                ui.field({ id: 'bonus', type: 'number', label: 'Mine production bonus', value: 20, min: 0, max: 300, unit: '%', cls: 'pre relay',
+                    unit: 'fields', cls: 'hg-for-pre' }) +
+                ui.field({ id: 'bonus', type: 'number', label: 'Mine production bonus', value: 20, min: 0, max: 300, unit: '%', cls: 'hg-for-pre hg-for-relay',
                     help: 'Premium bonus, flags and similar, on top of the mine level.' }) +
                 ui.field({ id: 'speed', type: 'number', label: 'Merchants need', min: 0.01, step: 0.01, unit: 'minutes per field',
                     help: 'Filled in from the world settings.' })) +
@@ -151,8 +151,8 @@
     }
     function showMode() {
         const shown = mode() === 'pre' ? ['pre'] : $('relay').checked ? ['now', 'relay'] : ['now'];
-        ui.root.querySelectorAll('.hg-row.pre, .hg-row.now, .hg-row.relay').forEach((el) => {
-            el.hidden = !shown.some((name) => el.classList.contains(name));
+        ui.root.querySelectorAll('.hg-for-pre, .hg-for-now, .hg-for-relay').forEach((el) => {
+            el.hidden = !shown.some((name) => el.classList.contains('hg-for-' + name));
         });
         $('target').closest('.hg-row').querySelector('.hg-help').textContent = TARGET_HELP[mode() === 'pre' ? 'pre' : 'relay'];
     }

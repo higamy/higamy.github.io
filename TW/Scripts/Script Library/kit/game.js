@@ -274,21 +274,21 @@ function higamyGame(ui, scriptKey, retry) {
         }
         function addRow(mint, group) {
             const tr = document.createElement('tr');
-            tr.innerHTML = '<td><select class="mint" aria-label="Mint village">' + option('', 'Choose the mint village', !mint) +
+            tr.innerHTML = '<td><select class="hg-mint" aria-label="Mint village">' + option('', 'Choose the mint village', !mint) +
                 known.villages.map((v) => option(v.id, v.name + ' (' + v.x + '|' + v.y + ')', String(v.id) === String(mint))).join('') +
                 '</select></td>' +
-                '<td><select class="group" aria-label="Group that sends to it">' + option('', 'Choose the group', !group) +
+                '<td><select class="hg-group" aria-label="Group that sends to it">' + option('', 'Choose the group', !group) +
                     known.groups.map((g) => option(g.id, g.id === '0' ? 'All villages' : g.name, String(g.id) === String(group))).join('') +
                     '</select></td>' +
                 '<td><button type="button" class="hg-btn" title="Remove this mint" aria-label="Remove this mint">&times;</button></td>';
             tr.querySelector('button').addEventListener('click', () => { tr.remove(); remember(); });
-            tr.querySelector('.mint').addEventListener('change', (e) => {
-                const g = tr.querySelector('.group'), v = known.villages.find((x) => String(x.id) === e.target.value);
+            tr.querySelector('.hg-mint').addEventListener('change', (e) => {
+                const g = tr.querySelector('.hg-group'), v = known.villages.find((x) => String(x.id) === e.target.value);
                 if (v && !g.value) g.value = guessGroup(v.name);
             });
             $('mints').appendChild(tr);
         }
-        const rows = () => [...$('mints').rows].map((tr) => ({ mint: tr.querySelector('.mint').value, group: tr.querySelector('.group').value }));
+        const rows = () => [...$('mints').rows].map((tr) => ({ mint: tr.querySelector('.hg-mint').value, group: tr.querySelector('.hg-group').value }));
         const remember = () => save('mints', rows());
         function show() {
             const chosen = $('mints').rows.length ? rows() : loadList('mints');

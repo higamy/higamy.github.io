@@ -30,6 +30,9 @@ for (const name of SCRIPTS) {
     new vm.Script(code, { filename: name });                     // stops here if the code cannot be read
     const plain = withoutComments(code), found = FORBIDDEN.filter(([re]) => re.test(plain)).map(([re, what]) => what + ' (' + re.exec(plain)[0] + ')');
     for (const need of ['Script Name:', 'Version:', 'Last Updated:', 'Author: higamy', 'CHANGE LOG']) if (!code.slice(0, 2500).includes(need)) found.push('no "' + need + '" in the header');
+    // every class in the window starts with hg-, or a style of the game or of another script can change how it looks
+    const classes = [...plain.matchAll(/class="([^"'<>]*)/g)].flatMap((m) => m[1].split(/\s+/)).filter((c) => c && !c.startsWith('hg-'));
+    if (classes.length) found.push('a class without hg- (' + [...new Set(classes)].join(', ') + ')');
     const header = /Version: (\S+)/.exec(code)[1], shown = /version: '([^']+)'/.exec(code)[1];
     if (header !== shown) found.push('version ' + header + ' in the header but ' + shown + ' in the window');
     fs.writeFileSync(here('submit', name), code);

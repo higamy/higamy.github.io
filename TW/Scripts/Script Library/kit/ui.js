@@ -12,7 +12,8 @@ function higamyUI(o) {
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const fmt = (n) => Number(Math.round(n)).toLocaleString('en-GB');
 
-    // Every rule starts with the window's own id (written as § here), so nothing else on the page changes.
+    // Every rule starts with the window's own id (written as § here), so nothing else on the page changes. And every class
+    // starts with hg-, so that no style of the game changes this window: it has a rule for .done, for example.
     const CSS = `
 § { position: fixed; left: 50%; top: 40px; transform: translateX(-50%); z-index: 99990; box-sizing: border-box; width: min(920px, calc(100vw - 16px)); max-height: calc(100vh - 56px); display: flex; flex-direction: column; background: #e3d5b3; color: #2f1d08; border: 5px solid #603000; border-radius: 10px; box-shadow: 0 12px 40px rgba(20, 8, 0, .5); font: 12px/1.45 Verdana, Arial, sans-serif; text-align: left; }
 § *, § *::before { box-sizing: border-box; }
@@ -36,7 +37,7 @@ function higamyUI(o) {
 § .hg-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 14px; padding: 7px 14px 8px; color: #6a4d28; font-size: 11px; border-top: 1px solid #c9b078; }
 § .hg-stop { margin: 12px 14px 0; border-radius: 4px; padding: 9px 12px; background: #9c1c0d; color: #fff; }
 § .hg-helptext { background: #fff8e6; border: 1px solid #c1a264; border-radius: 6px; padding: 4px 16px 14px; line-height: 1.6; }
-§ .hg-helptext b.t { display: block; font-size: 14px; color: #603000; margin: 12px 0 3px; }
+§ .hg-helptext .hg-title { display: block; font-size: 14px; color: #603000; margin: 12px 0 3px; }
 § .hg-helptext ol, § .hg-helptext ul { margin: 0; padding-left: 22px; }
 § .hg-helptext li { margin: 2px 0; }
 § .hg-stop b { display: block; font-size: 13px; }
@@ -70,15 +71,15 @@ function higamyUI(o) {
 § .hg-empty { border: 1px dashed #b99a5f; border-radius: 4px; padding: 26px 18px; text-align: center; color: #6a4d28; }
 § .hg-scroll { overflow: auto; max-height: 300px; border: 1px solid #d3b983; border-radius: 4px; background: #fff8e6; }
 § .hg-list { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-§ .hg-list th { position: sticky; top: 0; z-index: 1; background: #c1a264; color: #2f1d08; text-align: left; padding: 5px 8px; white-space: nowrap; }
+§ .hg-list th { position: sticky; top: 0; z-index: 1; background: #c1a264 !important; color: #2f1d08; text-align: left; padding: 5px 8px; white-space: nowrap; }
 § .hg-list td { background: #fff8e6; padding: 4px 8px; border-top: 1px solid #ecdcb4; white-space: nowrap; }
-§ .hg-list .n { text-align: right; }
-§ .hg-list td.wrap { white-space: normal; min-width: 240px; }
-§ .hg-list tr.done td { background: #dcefc4; }
-§ .hg-list tr.sent td { background: #eef3c9; }
-§ .hg-list tr.old td { background: #e7e2d6; }
-§ .hg-list tr.next td { background: #ffe39a; font-weight: bold; }
-§ .hg-list tr.bad td { background: #f3c3b8; font-weight: bold; }
+§ .hg-list .hg-number { text-align: right; }
+§ .hg-list td.hg-long { white-space: normal; min-width: 240px; }
+§ .hg-list .hg-is-done td { background: #dcefc4; }
+§ .hg-list .hg-is-sent td { background: #eef3c9; }
+§ .hg-list .hg-is-old td { background: #e7e2d6; }
+§ .hg-list .hg-is-next td { background: #ffe39a; font-weight: bold; }
+§ .hg-list .hg-is-bad td { background: #f3c3b8; font-weight: bold; }
 § .hg-mapbox { position: relative; }
 § canvas { display: block; width: 100%; background: #fff8ee; border: 1px solid #d3b983; border-radius: 4px; cursor: crosshair; }
 § .hg-tip { position: absolute; z-index: 2; pointer-events: none; background: #f4e4bc; border: 1px solid #603000; border-radius: 3px; padding: 6px 9px; width: max-content; max-width: min(400px, 92%); line-height: 1.45; box-shadow: 0 3px 10px rgba(47, 29, 8, .35); }
@@ -127,7 +128,7 @@ function higamyUI(o) {
         '<div class="hg-log"' + idAttr('log') + '></div></div>';
     // columns: [title, isNumber]; rows: arrays of plain text. Row n can be found again with rowAt(id, n).
     function table(id, columns, rows) {
-        const cls = columns.map((c) => (c[1] ? ' class="' + (c[1] === 'wrap' ? 'wrap' : 'n') + '"' : ''));
+        const cls = columns.map((c) => (c[1] ? ' class="' + (c[1] === 'wrap' ? 'hg-long' : 'hg-number') + '"' : ''));
         $(id).innerHTML = '<table class="hg-list"><thead><tr>' + columns.map((c, i) => '<th' + cls[i] + '>' + c[0] + '</th>').join('') +
             '</tr></thead><tbody>' +
             rows.map((r) => '<tr>' + r.map((cell, i) => '<td' + cls[i] + '>' + esc(cell) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
@@ -135,7 +136,8 @@ function higamyUI(o) {
     const rowsOf = (id) => [...$(id).querySelectorAll('tbody tr')];
     // Colours one row and writes its status (2nd column); the next one is kept in view
     function markRow(id, tr, state, text) {
-        if (tr.className !== state) tr.className = state;
+        const look = state ? 'hg-is-' + state : '';
+        if (tr.className !== look) tr.className = look;
         const cell = tr.cells[1];
         if (cell.textContent !== text) cell.textContent = text;
         if (state === 'next') { const box = $(id), top = tr.offsetTop - 60; if (Math.abs(box.scrollTop - top) > 90) box.scrollTop = top; }
@@ -149,7 +151,7 @@ function higamyUI(o) {
     // tabs: [{ key, label, html }]; the Help tab is added here
     function build(scriptTabs) {
         const tabs = scriptTabs.concat({ key: 'help', label: 'Help',
-            html: '<div class="hg-helptext">' + o.help.map(([heading, html]) => '<b class="t">' + heading + '</b>' + html).join('') + '</div>' });
+            html: '<div class="hg-helptext">' + o.help.map(([heading, html]) => '<b class="hg-title">' + heading + '</b>' + html).join('') + '</div>' });
         const tool = (act, sign, label) => '<button type="button" data-act="' + act + '" title="' + label + '" aria-label="' + label + '">' + sign +
             '</button>';
         root.innerHTML =
