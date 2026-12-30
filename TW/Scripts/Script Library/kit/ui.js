@@ -55,6 +55,10 @@ function higamyUI(o) {
 § summary { cursor: pointer; font-weight: bold; }
 § .hg-main { border: 1px solid #1d3a0a; border-radius: 5px; background: #3f6b1f; color: #fff; font-size: 16px; font-weight: bold; padding: 11px 30px; cursor: pointer; }
 § .hg-main:hover { background: #4d8027; }
+§ .hg-main.hg-wait { position: relative; background: #5d7a47; cursor: progress; }
+§ .hg-main.hg-wait::before { content: ""; position: absolute; left: 8px; top: 50%; width: 14px; height: 14px; margin-top: -7px; border: 2px solid rgba(255, 255, 255, .35); border-top-color: #fff; border-radius: 50%; animation: hg-spin .8s linear infinite; }
+@keyframes hg-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { § .hg-main.hg-wait::before { animation-duration: 3s; } }
 § .hg-btn { border: 1px solid #a98b55; border-radius: 5px; background: #fff8e6; color: #603000; font-weight: bold; padding: 5px 12px; cursor: pointer; }
 § .hg-btn:hover { background: #fff; }
 § .hg-main:disabled, § .hg-btn:disabled { background: #b3a58f; border-color: #8d7f6b; color: #f5efe2; cursor: default; }
@@ -227,6 +231,9 @@ function higamyUI(o) {
         });
         return () => { pressedHere = false; };
     }
+    // A turning ring on a large button while its request is under way. The button is not disabled, because then it would
+    // lose the focus and Enter would stop working.
+    const waiting = (btn, on) => { btn.classList.toggle('hg-wait', on); btn.setAttribute('aria-busy', String(on)); };
     // "Copy" beside a text box
     function copyButton(btn, box) {
         btn.addEventListener('click', () => {
@@ -392,5 +399,5 @@ function higamyUI(o) {
     }
 
     return { root, $, esc, fmt, idAttr, field, section, more, button, empty, stats, goPanel, table, rowsOf, markRow, build, showTab, show, stop,
-        unstop, message, log, progress, onPress, copyButton, mapHtml, villageMap };
+        unstop, message, log, progress, onPress, waiting, copyButton, mapHtml, villageMap };
 }

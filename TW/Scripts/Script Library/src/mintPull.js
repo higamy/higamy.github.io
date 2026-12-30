@@ -1,7 +1,7 @@
 /*
  * Script Name: Mint Pull
  * Version: 1.0.0
- * Last Updated: 2026-12-24
+ * Last Updated: 2026-12-30
  * Author: higamy
  * Author Contact: higamy (Discord)
  * Needs: Premium Account
@@ -53,7 +53,7 @@
             '<li>Choose <b>Minting now</b>, or <b>Pre-mint</b> and how full the warehouses may get.</li>' +
             '<li>Press <b>Plan the pulls</b>. Look at the plan and the map. Point at a village on the map to see what it sends, or why it sends nothing. The Villages tab lists the reasons too.</li>' +
             '<li>Press <b>Send next request</b> once for each line in the list. While that button is selected, Enter does the same.</li>' +
-            '<li>When your merchants are back, plan again for the next wave. The script tells you when that is.</li></ol>'],
+            '<li>When everything is sent, the button says <b>Recalculate sends</b>. Press it when your merchants are back to plan the next wave. The script tells you when that is.</li></ol>'],
         ['The settings',
             '<ul><li><b>Flag booster ends</b> (minting now): nothing is sent that would arrive after this time. Leave it empty if you have no end time.</li>' +
             '<li><b>Allow sending to intermediate villages</b> (minting now): villages with more than their own merchants can bring to the mint also send to a village on the way that has merchants to spare. It sends the resources on the next time you run the script. This can bring in more coins, but it takes more requests.</li>' +
@@ -125,7 +125,7 @@
     // ==================================================================== state
     let plan = null, requests = [], next = 0;
     let stale = false;              // something failed since the plan was made: make a new one before sending any more
-    let recalculating = false, letGo = () => {};
+    let sending = false, recalculating = false, letGo = () => {};
     const saved = game.load('options') || {};
     const settingIds = ['every', 'target', 'hours', 'end', 'keep', 'nearer', 'bonus', 'speed'];
     const radio = (value) => ui.root.querySelector('input[name="hgmp_mode"][value="' + value + '"]');
@@ -139,13 +139,17 @@
 
     // After a stop, both buttons start again: they read the villages (if that is what failed) or make a new plan.
     const againLabel = () => (mints.ready() ? 'Recalculate sends' : 'Try again');
+    // Nothing (more) to send in this plan: the next press of the send button makes a new one
+    const allSent = () => !!plan && next >= requests.length;
     // Every button that can lead to a request is switched on and off here, and nowhere else.
     function refresh() {
         const stopped = game.stopped(), again = recalculating ? 'Recalculating\u2026' : stopped || stale ? againLabel() : '';
         $('calc').textContent = again || 'Plan the pulls';
-        $('go').textContent = again || 'Send next request';
+        const goAgain = again || (allSent() ? againLabel() : '');
+        $('go').textContent = goAgain || 'Send next request';
+        ui.waiting($('go'), sending || recalculating);
         $('calc').disabled = !canUse || !(stopped || mints.ready());
-        $('go').disabled = !canUse || !plan || !(again || (next < requests.length && game.canRequestResources()));
+        $('go').disabled = !canUse || !plan || !(goAgain || game.canRequestResources());
         $('drawmap').disabled = !plan || !gameMap.here();
         $('clearmap').disabled = !gameMap.hooked;
     }
@@ -269,18 +273,19 @@
         if (!$('go').disabled) $('go').focus();
     }
 
-    // The player's press after a stop. Never called by the script itself.
+    // The player's press after a stop, or when everything is sent. Never called by the script itself.
     async function startAgain() {
         if (recalculating) return;
         letGo();                                                // so a held Enter does not go on to send the new plan
         if (game.stopped() && !game.resume()) return;           // the failed request is still being dealt with
         if (!mints.ready()) { await mints.readFirst(); return; }
+        const old = plan;
         recalculating = true;
         refresh();
         await game.action(makePlan);
         recalculating = false;
         refresh();
-        if (stale && !game.stopped()) ui.showTab('settings');   // a setting is wrong: the message about it is there
+        if (plan === old && !game.stopped()) ui.showTab('settings');    // a setting is wrong: the message about it is there
     }
     const planPressed = () => (game.stopped() || stale ? startAgain() : game.action(makePlan));
 
@@ -288,7 +293,7 @@
     // One press = one request. Nothing here repeats by itself, and any failure stops everything.
     async function sendNext() {
         if ($('go').disabled) return;
-        if (game.stopped() || stale) { await startAgain(); return; }
+        if (game.stopped() || stale || allSent()) { await startAgain(); return; }
         await game.action(async () => {
             const r = requests[next], data = {};
             for (const e of r.sends) {
@@ -296,8 +301,11 @@
                 data['resource[' + e.from.id + '][stone]'] = e.clay;
                 data['resource[' + e.from.id + '][iron]'] = e.iron;
             }
-            await game.requestResources(r.to.id, data, 'requesting resources for ' + r.to.name);
+            sending = true;
+            refresh();
+            try { await game.requestResources(r.to.id, data, 'requesting resources for ' + r.to.name); } finally { sending = false; }
             next++;
+            if (allSent()) letGo();                              // a held Enter ends here: it does not go on to make a new plan
             const now = Date.now();
             game.save('sent', ownSends().concat(r.sends.map((e) => ({ to: coordOf(r.to), res: [e.wood, e.clay, e.iron],
                 arrive: now + (e.arriveMin + 1) * 60000 }))));
