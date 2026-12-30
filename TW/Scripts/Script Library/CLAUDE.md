@@ -93,6 +93,7 @@ Will chose template B, the parchment window: it floats over any game page, so it
 - Edit `kit/` and `src/`, never `submit/*.js`. Then run `node build.js`: it replaces each `// @include` line with that file, writes `submit/`, and checks the result against the rules (outside addresses, `eval`, cookies, timers that repeat, forbidden screens, header).
 - Village names come from the game and can contain HTML: use `esc()` or `textContent`, always.
 - Never recognise anything by its English text. Bonus villages are read from the icon class: `bonus_icon_1`, `_2`, `_3` = wood, clay, iron; `_8` = all three; `_9` = storage and merchants (checked on the saved pages).
+- A village can hold a negative amount, shown as `-738` in the production overview (623 Noble, 30 Dec 2026). `toInt` drops the minus sign, so `parseProduction` reads such an amount as 0. Before that, Mint Pull asked this village for 722 clay and the game refused the whole request of 150 villages.
 - Page links (`.paged-nav-item`) are also there when the list is complete. Use `otherPages(doc)`: it returns none if the selected entry beside them is "all" and not a number.
 - A new script goes in `src/` and in the `SCRIPTS` list in `build.js`.
 - Every class in the window starts with `hg-`. The game has styles for short names: its `.done { display: block; width: 10px; height: 10px }` squashed the sent rows of both scripts on top of each other (found by Will in the game, 29 Dec 2026). `build.js` and the tests refuse any other class.

@@ -594,7 +594,11 @@
                 // clay production"). 1, 2, 3 = wood, clay, iron; 8 = all three; 9 = storage and merchants.
                 const icon = row.querySelector('.bonus_icon'), kind = icon ? +(/bonus_icon_(\d+)/.exec(icon.className) || [])[1] : 0;
                 const percent = icon ? +(/(\d+)\s*%/.exec(icon.getAttribute('title')) || [])[1] || 0 : 0;
-                const held = (type) => { const el = row.cells[3] && row.cells[3].querySelector('.' + type); return el ? toInt(el.textContent) : 0; };
+                // A village can hold less than nothing ("-738" clay, seen in the game). That is nothing to send, and not 738.
+                const held = (type) => {
+                    const el = row.cells[3] && row.cells[3].querySelector('.' + type), text = el ? el.textContent.trim() : '';
+                    return /^[-\u2212]/.test(text) ? 0 : toInt(text);
+                };
                 const merchants = market ? market.textContent.split('/') : ['0', '0'];
                 villages.push({
                     id: toInt(label.getAttribute('data-id')), name: text.replace(/\s*\(\d{1,3}\|\d{1,3}\)\s*\D{0,3}\d+\s*$/, ''), x: +m[1], y: +m[2],
