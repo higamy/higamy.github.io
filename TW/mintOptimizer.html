@@ -820,9 +820,9 @@ function calculate() {
             <div class="tw-stat-card"><div class="val">${Math.max(...groupStats.map(gs => gs.maxDist)).toFixed(1)}</div><div class="lbl">Max Distance to Mint</div></div>
         `;
 
-        document.getElementById('mintResult').innerHTML = `<div class="tw-group-head tw-copy-area" style="margin-bottom:8px; padding-right:12px;">
+        document.getElementById('mintResult').innerHTML = `<div class="tw-group-head tw-copy-area">
             <p><b>Selected Mint Villages:</b> <span class="tw-copy-list">${mintIndices.map(i => `<span class="tw-badge">${villages[i].label}</span>`).join(' ')}</span></p>
-            <button type="button" class="tw-copy-btn" onclick="copyCoords(this)" aria-label="Copy coordinates of the mint villages">Copy coordinates</button>
+            ${copyButton('Copy the mint villages')}
         </div>`;
 
         let groupHTML = '';
@@ -836,7 +836,7 @@ function calculate() {
             groupHTML += `<div class="tw-group-block tw-copy-area" style="border-left: 4px solid ${color};">
                 <div class="tw-group-head">
                     <h3 style="color:${color}">Group ${g + 1} — Mint: ${villages[mintIndices[g]].label} (${members.length} villages + mint)</h3>
-                    <button type="button" class="tw-copy-btn" onclick="copyCoords(this)" aria-label="Copy coordinates of group ${g + 1}">Copy coordinates</button>
+                    ${copyButton(`Copy the coordinates of group ${g + 1}`)}
                 </div>
                 <div style="font-size:13px; color:var(--tw-text-muted); margin-bottom:4px;">
                     Avg dist: ${gs.count ? (gs.totalDist / gs.count).toFixed(1) : 0} | Max dist: ${gs.maxDist.toFixed(1)} |
@@ -900,20 +900,35 @@ function calculate() {
 }
 
 // --- Copy a list of coordinates ---
+// Icon button: two sheets, which turn into a tick once copied. A short message shows beside it.
+function copyButton(label) {
+    return `<span class="tw-copy">
+        <button type="button" class="tw-copy-btn" onclick="copyCoords(this)" title="${label}" aria-label="${label}">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+                <g class="sheets"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5.5 15A2.5 2.5 0 0 1 3 12.5v-7A2.5 2.5 0 0 1 5.5 3h7A2.5 2.5 0 0 1 15 5.5"/></g>
+                <path class="tick" d="M4.5 12.5l5 5 10-11"/>
+            </svg>
+        </button>
+        <span class="tw-copy-msg" role="status"></span>
+    </span>`;
+}
+
 // Copies the list shown beside the button (a group with its mint first, or all mints), separated by single spaces.
 async function copyCoords(btn) {
     const list = btn.closest('.tw-copy-area').querySelector('.tw-copy-list');
-    let message = 'Copied';
+    const box = btn.parentElement, msg = box.querySelector('.tw-copy-msg');
+    let copied = true;
     try {
         await navigator.clipboard.writeText(list.textContent.trim().split(/\s+/).join(' '));
     } catch (e) {
         // The browser refused, or the page is not on https: select the list so it can be copied by hand
         window.getSelection().selectAllChildren(list);
-        message = 'Press Ctrl+C';
+        copied = false;
     }
-    btn.textContent = message;
+    box.classList.toggle('copied', copied);
+    msg.textContent = copied ? 'Copied' : 'Press Ctrl+C';
     clearTimeout(btn.resetTimer);
-    btn.resetTimer = setTimeout(() => { btn.textContent = 'Copy coordinates'; }, 2000);
+    btn.resetTimer = setTimeout(() => { box.classList.remove('copied'); msg.textContent = ''; }, copied ? 2000 : 5000);
 }
 
 // --- Theme Toggle ---

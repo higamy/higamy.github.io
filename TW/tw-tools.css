@@ -308,26 +308,68 @@ body.tw-tool[data-theme="light"] {
 
 .tw-group-head {
     display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 10px;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 4px;
 }
 
-/* Small secondary button, e.g. to copy a list */
-.tw-copy-btn {
+.tw-group-head h3 { margin-bottom: 0; }
+
+/* Copy icon, placed right after the thing it copies */
+.tw-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     flex-shrink: 0;
-    min-width: 130px;
-    background: transparent;
-    color: var(--tw-text);
-    border: 1px solid var(--tw-text-muted);
-    border-radius: 4px;
-    padding: 4px 10px;
-    font-size: 13px;
-    cursor: pointer;
-    transition: background 0.2s, border-color 0.2s;
 }
 
-.tw-copy-btn:hover { border-color: var(--tw-accent); }
+.tw-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    background: transparent;
+    color: var(--tw-text-label);
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    opacity: 0.75;
+    transition: background 0.15s, opacity 0.15s, color 0.15s;
+}
+
+.tw-copy-btn:hover {
+    background: rgba(128, 128, 128, 0.22);
+    opacity: 1;
+}
+
+.tw-copy-btn:focus-visible {
+    outline: 2px solid var(--tw-accent);
+    opacity: 1;
+}
+
+.tw-copy-btn svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.tw-copy-btn .tick { display: none; stroke-width: 2.8; }
+.tw-copy.copied .sheets { display: none; }
+.tw-copy.copied .tick { display: inline; }
+.tw-copy.copied .tw-copy-btn { color: var(--tw-success); opacity: 1; }
+
+.tw-copy-msg {
+    font-size: 13px;
+    color: var(--tw-text-label);
+    white-space: nowrap;
+}
+
+.tw-copy.copied .tw-copy-msg { color: var(--tw-success); }
 
 .tw-group-villages {
     font-family: var(--tw-font-mono);
