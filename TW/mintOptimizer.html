@@ -820,8 +820,10 @@ function calculate() {
             <div class="tw-stat-card"><div class="val">${Math.max(...groupStats.map(gs => gs.maxDist)).toFixed(1)}</div><div class="lbl">Max Distance to Mint</div></div>
         `;
 
-        document.getElementById('mintResult').innerHTML = '<p style="margin-bottom:8px"><b>Selected Mint Villages:</b> ' +
-            mintIndices.map(i => `<span class="tw-badge">${villages[i].label}</span>`).join(' ') + '</p>';
+        document.getElementById('mintResult').innerHTML = `<div class="tw-group-head tw-copy-area" style="margin-bottom:8px; padding-right:12px;">
+            <p><b>Selected Mint Villages:</b> <span class="tw-copy-list">${mintIndices.map(i => `<span class="tw-badge">${villages[i].label}</span>`).join(' ')}</span></p>
+            <button type="button" class="tw-copy-btn" onclick="copyCoords(this)" aria-label="Copy coordinates of the mint villages">Copy coordinates</button>
+        </div>`;
 
         let groupHTML = '';
         for (let g = 0; g < k; g++) {
@@ -831,13 +833,16 @@ function calculate() {
                 if (groups[i] === g && !mintIndices.includes(i)) members.push(villages[i].label);
             }
             const gs = groupStats[g];
-            groupHTML += `<div class="tw-group-block" style="border-left: 4px solid ${color};">
-                <h3 style="color:${color}">Group ${g + 1} — Mint: ${villages[mintIndices[g]].label} (${members.length} villages)</h3>
+            groupHTML += `<div class="tw-group-block tw-copy-area" style="border-left: 4px solid ${color};">
+                <div class="tw-group-head">
+                    <h3 style="color:${color}">Group ${g + 1} — Mint: ${villages[mintIndices[g]].label} (${members.length} villages + mint)</h3>
+                    <button type="button" class="tw-copy-btn" onclick="copyCoords(this)" aria-label="Copy coordinates of group ${g + 1}">Copy coordinates</button>
+                </div>
                 <div style="font-size:13px; color:var(--tw-text-muted); margin-bottom:4px;">
                     Avg dist: ${gs.count ? (gs.totalDist / gs.count).toFixed(1) : 0} | Max dist: ${gs.maxDist.toFixed(1)} |
                     Total deliveries: ${gs.count * deliveries} | Field-trips: ${(gs.totalDist * deliveries).toFixed(0)}
                 </div>
-                <div class="tw-group-villages">${members.join('  ')}</div>
+                <div class="tw-group-villages tw-copy-list">${[`<b>${villages[mintIndices[g]].label}</b>`, ...members].join('  ')}</div>
             </div>`;
         }
         document.getElementById('groupResults').innerHTML = groupHTML;
@@ -892,6 +897,23 @@ function calculate() {
     } catch (err) {
         errorBox.innerHTML = `<div class="tw-error">${err.message}</div>`;
     }
+}
+
+// --- Copy a list of coordinates ---
+// Copies the list shown beside the button (a group with its mint first, or all mints), separated by single spaces.
+async function copyCoords(btn) {
+    const list = btn.closest('.tw-copy-area').querySelector('.tw-copy-list');
+    let message = 'Copied';
+    try {
+        await navigator.clipboard.writeText(list.textContent.trim().split(/\s+/).join(' '));
+    } catch (e) {
+        // The browser refused, or the page is not on https: select the list so it can be copied by hand
+        window.getSelection().selectAllChildren(list);
+        message = 'Press Ctrl+C';
+    }
+    btn.textContent = message;
+    clearTimeout(btn.resetTimer);
+    btn.resetTimer = setTimeout(() => { btn.textContent = 'Copy coordinates'; }, 2000);
 }
 
 // --- Theme Toggle ---

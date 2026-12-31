@@ -56,7 +56,7 @@ Finds optimal "mint" (resource distribution) villages.
   - Brute force if C(n,k) <= 100,000 combinations
   - Greedy + local swap improvement for larger inputs
 - **Inputs**: village coordinates, number of mints, deliveries per village
-- **Outputs**: selected mint villages, group assignments, distance stats, village map, dynamic group filters
+- **Outputs**: selected mint villages, group assignments (each group, and the list of mints, has a button that copies its coordinates; a group's mint comes first in its list), distance stats, village map, dynamic group filters
 - **Dynamic Filters**: finds circular distance filters for in-game group setup using sweep-line optimisation
 - **Map**: HTML5 Canvas with interactive tooltips, group coloring, filter circle overlays
 
