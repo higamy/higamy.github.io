@@ -16,6 +16,7 @@ TW/
   tw-tools.css           - Shared stylesheet for optimizer tools (light/dark mode)
   mintOptimizer.html     - Mint village optimizer tool
   churchOptimizer.html   - Church placement optimizer tool
+  attackPlanOpener.html  - Opens one rally point tab per attack of a pasted attack plan
   deliveryNetwork.html   - Map of a generated delivery route plan (data embedded in the page, not in the nav)
   massScavCopy.js        - In-game scavenging script
   tribeMembersTrend.js   - Tribe member trend analysis
@@ -28,7 +29,7 @@ TW/
 
 ## Shared Stylesheet: tw-tools.css
 
-Used by `mintOptimizer.html` and `churchOptimizer.html`. Provides:
+Used by `mintOptimizer.html`, `churchOptimizer.html` and `attackPlanOpener.html`. Provides:
 - CSS custom properties for theming (dark/light mode)
 - Common component classes prefixed with `tw-` (e.g. `tw-section`, `tw-btn`, `tw-stat-card`)
 - Light/dark mode toggle via `data-theme="light"` attribute on `<html>`
@@ -177,6 +178,14 @@ Finds minimum number of churches needed to provide religious coverage to all vil
 - Per-church coverage details
 - Village map with radius circles (color-coded by level: green=Lv1, blue=Lv2, red=Lv3)
 - Uncovered villages highlighted with red X
+
+## Attack Plan Opener (attackPlanOpener.html)
+
+Paste an attack plan (BBCode) and open one rally point tab per attack, as the "open tabs" mode of the fakes script does.
+
+- One attack per `game.php?village=<id>&screen=place&target=<id>` link; the other details are only for the list. Two identical links are two attacks, so duplicates are kept.
+- The plan only has the last part of the URL, so the player enters server and world: `https://<server><world>.<domain>/game.php?...`. Each server has its own domain (`SERVER_DOMAINS`, checked Jan 2027 with `https://www.<domain>/backend/get_servers.php`, which lists the open worlds). Special worlds have letters before the number (`chp15`, `ptc1`).
+- Tabs open in batches (default 20 per button) at least 200 ms apart (default 250). The delay runs in a worker because browsers slow down timers of background pages. Pop-ups must be allowed for the site; a blocked tab stops the batch, and the same button then opens the rest.
 
 ## Stats Viewer (main.html)
 

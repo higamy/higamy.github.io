@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TW Attack Plan Opener</title>
+    <link rel="icon" href="https://dsen.innogamescdn.com/asset/7d1f39b6/graphic/favicon-32x32.webp">
+    <link rel="stylesheet" href="tw-tools.css">
+    <style>
+        fieldset { border: none; min-width: 0; }
+        .tw-input-row { align-items: stretch; }
+        .tw-section textarea#plan { height: 220px; font-size: 13px; }
+        .tw-section ::placeholder { color: var(--tw-text-muted); opacity: 0.75; }
+        .batch-list { display: flex; flex-wrap: wrap; gap: 8px; }
+        .batch-list .tw-btn { padding: 10px 18px; font-size: 14px; margin: 0; }
+        .batch-list .tw-btn.done { background: transparent; color: var(--tw-text-muted); box-shadow: inset 0 0 0 1px var(--tw-border); }
+        .tw-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        #status { margin-top: 12px; font-size: 14px; color: var(--tw-text-label); }
+        .plan-table-wrap { max-height: 480px; overflow: auto; }
+        .plan-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .plan-table th, .plan-table td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--tw-border); white-space: nowrap; }
+        .plan-table th { position: sticky; top: 0; background: var(--tw-bg-section); color: var(--tw-text-label); }
+        .plan-table td { font-variant-numeric: tabular-nums; }
+        .plan-table a { color: var(--tw-accent); }
+        .plan-table tr.opened td { color: var(--tw-text-muted); }
+    </style>
+</head>
+<body class="tw-tool">
+<script src="tw-nav.js"></script>
+<div class="tw-container">
+    <div class="tw-header">
+        <h1>Tribal Wars - Attack Plan Opener</h1>
+    </div>
+
+    <div class="tw-section">
+        <fieldset id="inputs">
+            <div class="tw-input-row">
+                <div class="tw-input-group">
+                    <label for="server">Server</label>
+                    <input type="text" id="server" placeholder="en" autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <small>The letters at the start of the game's address</small>
+                </div>
+                <div class="tw-input-group">
+                    <label for="world">World</label>
+                    <input type="text" id="world" placeholder="158" autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <small id="addressHint"></small>
+                </div>
+                <div class="tw-input-group">
+                    <label for="batchSize">Tabs per Button</label>
+                    <input type="number" id="batchSize" value="20" min="1" step="1">
+                    <small>Large plans are split into several buttons</small>
+                </div>
+                <div class="tw-input-group">
+                    <label for="delay">Delay between Tabs (ms)</label>
+                    <input type="number" id="delay" value="250" min="200" step="50">
+                    <small>At least 200, as the game rejects faster requests</small>
+                </div>
+            </div>
+            <label for="plan">Attack Plan</label>
+            <textarea id="plan" spellcheck="false" placeholder="[b][size=12]2027-01-01 20:00:00 - 21:00:00[/size][/b]
+#1 |  ram [unit]ram[/unit] [b][color=#ff0000]Clear[/color][/b] | 20:08:48.000 | 2027-01-02 08:00:00.000 | 450|405 -> 461|384 | [url=game.php?village=11258&amp;screen=place&amp;target=15167]Attack[/url]"></textarea>
+        </fieldset>
+        <div id="errorBox" role="alert"></div>
+    </div>
+
+    <div class="tw-section tw-hidden" id="openSection">
+        <h2 id="openTitle"></h2>
+        <div class="batch-list" id="batches"></div>
+        <div id="status" role="status"></div>
+        <div class="tw-info-box">Each attack opens in its own tab. Your browser must allow pop-ups for this site, otherwise only the first tab opens.</div>
+    </div>
+
+    <div class="tw-section tw-hidden" id="listSection">
+        <h2>Attacks in the Plan</h2>
+        <div class="plan-table-wrap">
+            <table class="plan-table">
+                <thead><tr><th>#</th><th>Launch</th><th>Arrival</th><th>From</th><th>To</th><th>Attack</th><th>Link</th></tr></thead>
+                <tbody id="planRows"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+// Game address of each server, e.g. https://en158.tribalwars.net
+const SERVER_DOMAINS = {
+    en: 'tribalwars.net', de: 'die-staemme.de', ch: 'staemme.ch', nl: 'tribalwars.nl', pl: 'plemiona.pl',
+    br: 'tribalwars.com.br', pt: 'tribalwars.com.pt', cs: 'divokekmeny.cz', sk: 'divoke-kmene.sk',
+    ro: 'triburile.ro', ru: 'voynaplemyon.com', gr: 'fyletikesmaxes.gr', hu: 'klanhaboru.hu',
+    it: 'tribals.it', es: 'guerrastribales.es', tr: 'klanlar.org', fr: 'guerretribale.fr',
+    us: 'tribalwars.us', uk: 'tribalwars.co.uk', ae: 'tribalwars.ae', zz: 'tribalwars.works'
+};
+const MIN_DELAY_MS = 200;
+const SETTINGS_KEY = 'tw-attack-plan-opener';
+const SETTING_IDS = ['server', 'world', 'batchSize', 'delay'];
+
+const $ = id => document.getElementById(id);
+let attacks = [];      // { query, launch, arrival, from, to, type, opened }
+let opening = false;
+
+// --- Reading the plan ---
+
+// One attack per rally point link. The details are read from the text before the link on the same line.
+function parsePlan(text) {
+    const found = [];
+    const linkRegex = /game\.php\?([^\s\]"'<>]+)/g;
+    let previousEnd = 0;
+    let match;
+    while ((match = linkRegex.exec(text)) !== null) {
+        const before = text.slice(previousEnd, match.index).split('\n').pop();
+        previousEnd = linkRegex.lastIndex;
+
+        const params = new URLSearchParams(match[1].replace(/&amp;/g, '&'));
+        if (params.get('screen') !== 'place' || !/^\d+$/.test(params.get('village') || '')) continue;
+
+        const times = before.match(/(?:\d{4}-\d{2}-\d{2} )?\d{1,2}:\d{2}:\d{2}(?:\.\d+)?/g) || [];
+        const coords = before.match(/(\d{1,3}\|\d{1,3})\s*->\s*(\d{1,3}\|\d{1,3})/) || [];
+        const unit = before.match(/\[unit\](.*?)\[\/unit\]/);
+        const type = before.match(/\[b\](.*?)\[\/b\]/);
+        found.push({
+            query: params.toString(),
+            launch: times[0] || '',
+            arrival: times[1] || '',
+            from: coords[1] || '',
+            to: coords[2] || '',
+            type: [unit, type].filter(Boolean).map(m => m[1].replace(/\[[^\]]*\]/g, '').trim()).join(' - '),
+            opened: false
+        });
+    }
+    return found;
+}
+
+// --- Server and world ---
+
+// Returns { base } or { error }. Both are empty while a box has not been filled in.
+function getGameAddress() {
+    const server = $('server').value.trim().toLowerCase();
+    let world = $('world').value.trim().toLowerCase();
+    if (!server || !world) return {};
+    if (!Object.hasOwn(SERVER_DOMAINS, server)) {
+        return { error: `Unknown server "${server}". Known servers: ${Object.keys(SERVER_DOMAINS).sort().join(', ')}.` };
+    }
+    if (world.startsWith(server)) world = world.slice(server.length);   // "en158" typed as the world
+    if (!/^[a-z]{0,2}\d+$/.test(world)) return { error: 'The world should be a number, e.g. 158.' };
+    return { base: `https://${server}${world}.${SERVER_DOMAINS[server]}` };
+}
+
+// --- Opening tabs ---
+
+// Browsers slow down timers of pages in the background, which this page is once the first tab opens.
+// Timers in a worker keep the chosen delay.
+const timerWorker = new Worker(URL.createObjectURL(new Blob(
+    ['onmessage = e => setTimeout(() => postMessage(0), e.data);'], { type: 'text/javascript' })));
+function wait(ms) {
+    return new Promise(resolve => {
+        timerWorker.onmessage = resolve;
+        timerWorker.postMessage(ms);
+    });
+}
+
+async function openBatch(batch) {
+    const { base } = getGameAddress();
+    if (opening || !base) return;
+    // After an interrupted batch only the rest is opened; a finished batch is opened again in full.
+    const remaining = batch.filter(a => !a.opened);
+    const toOpen = remaining.length ? remaining : batch;
+    const delay = Math.max(MIN_DELAY_MS, parseInt($('delay').value, 10) || 0);
+
+    opening = true;
+    $('inputs').disabled = true;
+    showError('');
+    let count = 0;
+    for (const attack of toOpen) {
+        if (count > 0) await wait(delay);
+        const tab = window.open(`${base}/game.php?${attack.query}`, '_blank');
+        if (!tab) {
+            showError('Your browser blocked a tab. Allow pop-ups for this site (usually an icon in the address bar), then press the button again to open the rest.');
+            break;
+        }
+        attack.opened = true;
+        count++;
+        $('status').textContent = `Opened ${count} of ${toOpen.length} tabs`;
+        render();
+    }
+    opening = false;
+    $('inputs').disabled = false;
+    render();
+}
+
+// --- Display ---
+
+function showError(message) {
+    const box = $('errorBox');
+    box.className = message ? 'tw-error' : '';
+    box.textContent = message;
+}
+
+function render() {
+    const { base } = getGameAddress();
+    $('addressHint').textContent = base ? base.replace('https://', '') : 'The number after the server';
+    $('openSection').classList.toggle('tw-hidden', attacks.length === 0);
+    $('listSection').classList.toggle('tw-hidden', attacks.length === 0);
+    $('openTitle').textContent = `Open ${attacks.length} Attack${attacks.length === 1 ? '' : 's'}`;
+
+    const size = Math.max(1, parseInt($('batchSize').value, 10) || 20);
+    const buttons = [];
+    for (let start = 0; start < attacks.length; start += size) {
+        const batch = attacks.slice(start, start + size);
+        const done = batch.every(a => a.opened);
+        const button = document.createElement('button');
+        button.className = 'tw-btn' + (done ? ' done' : '');
+        button.textContent = `${done ? '✓ ' : ''}Open ${start + 1} - ${start + batch.length}`;
+        button.disabled = opening || !base;
+        button.addEventListener('click', () => openBatch(batch));
+        buttons.push(button);
+    }
+    $('batches').replaceChildren(...buttons);
+
+    $('planRows').replaceChildren(...attacks.map((attack, i) => {
+        const row = document.createElement('tr');
+        row.className = attack.opened ? 'opened' : '';
+        for (const value of [i + 1, attack.launch, attack.arrival, attack.from, attack.to, attack.type]) {
+            row.insertCell().textContent = value;
+        }
+        const linkCell = row.insertCell();
+        if (base) {
+            const link = document.createElement('a');
+            link.href = `${base}/game.php?${attack.query}`;
+            link.target = '_blank';
+            link.textContent = attack.opened ? 'Opened' : 'Open';
+            link.addEventListener('click', () => { attack.opened = true; setTimeout(render); });
+            linkCell.append(link);
+        }
+        return row;
+    }));
+}
+
+function update() {
+    const { base, error } = getGameAddress();
+    const planText = $('plan').value.trim();
+    showError(error || (planText && !attacks.length
+        ? 'No attacks found. Each attack needs its link, e.g. [url=game.php?village=11258&screen=place&target=15167]Attack[/url]'
+        : ''));
+    $('status').textContent = attacks.length && !base && !error ? 'Enter the server and world above to open the tabs.' : '';
+    render();
+}
+
+// --- Start ---
+
+try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
+    for (const id of SETTING_IDS) if (saved[id]) $(id).value = saved[id];
+} catch (e) { /* unreadable settings: keep the defaults */ }
+
+for (const id of SETTING_IDS) {
+    $(id).addEventListener('input', () => {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(Object.fromEntries(SETTING_IDS.map(s => [s, $(s).value]))));
+        update();
+    });
+}
+$('plan').addEventListener('input', () => { attacks = parsePlan($('plan').value); update(); });
+attacks = parsePlan($('plan').value);   // the browser may restore the text after a refresh
+update();
+</script>
+</body>
+</html>

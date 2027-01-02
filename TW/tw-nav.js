@@ -7,6 +7,7 @@
         { id: 'stats',    label: 'Stats',              href: 'main.html',            icon: '📊' },
         { id: 'mint',     label: 'Mint Optimizer',     href: 'mintOptimizer.html',   icon: '🪙' },
         { id: 'church',   label: 'Church Optimizer',   href: 'churchOptimizer.html', icon: '⛪' },
+        { id: 'plan',     label: 'Attack Plan Opener', href: 'attackPlanOpener.html', icon: '⚔️' },
     ];
 
     // Determine which page is active based on current URL
